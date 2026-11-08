@@ -43,6 +43,9 @@ def dataset():
 
 @lru_cache(maxsize=1)
 def location_codes(api):
+    prepared = ROOT / 'data/location-codes.json'
+    if prepared.exists():
+        return json.loads(prepared.read_text(encoding='utf-8-sig'))
     data = dataset()
     locations = sorted({b['location'] for b in data['buildings']} | set(data['neighborhoods']))
     result = {}
@@ -151,7 +154,7 @@ def recommend(payload, gis, api):
         if o['selected'] in ('all',b['kind']): trades_by_location[b['location']].extend(dict(t,kind=b['kind']) for t in b['trades'])
     if o['selected'] in ('all','단독다가구'):
         for location, ts in data['neighborhoods'].items(): trades_by_location[location].extend(dict(t,kind='단독다가구') for t in ts)
-    cells=[]; excluded=0
+    cells=[]; excluded=0; price_cache={}
     for base in gis['cells']:
         if not base['residential'] or distance(base['center'],o['region'])>o['radius']: continue
         buildings=[{'kind':kind(n),'stockCount':v} for n,v in base['useCounts'].items() if n in HOMES and o['selected'] in ('all',kind(n))]
@@ -159,7 +162,10 @@ def recommend(payload, gis, api):
         apt=base['useCounts'].get('아파트',0)
         if (not apt and (base['useCounts'].get('공장',0)>=base['residential'] or base['residential']/base['total']<.2)) or (not any(b['kind']=='아파트' for b in buildings) and sum(b['stockCount'] for b in buildings)<o['minimum']): excluded+=1;continue
         locations=sorted({codes[c.replace('4511','5211',1)] for c in base['dongCounts'] if c.replace('4511','5211',1) in codes})
-        price, groups, affordable=summaries([t for loc in locations for t in trades_by_location[loc]],o['deposit'],o['rent'])
+        location_key=tuple(locations)
+        if location_key not in price_cache:
+            price_cache[location_key]=summaries([t for loc in locations for t in trades_by_location[loc]],o['deposit'],o['rent'])
+        price, groups, affordable=price_cache[location_key]
         ds=[distance(base['center'],d) for d in o['destinations']]
         cells.append({'key':base['key'],'x':base['x'],'y':base['y'],'center':base['center'],'useCounts':base['useCounts'],'buildings':buildings,'anchor':{'dong':'·'.join(loc.split()[-1] for loc in locations) or '주거','name':'GIS 주거구역'},'kind':'아파트 거래 구역' if all(b['kind']=='아파트' for b in buildings) else '일반·혼합 주택 거래 구역','gis':True,'price':price,'priceGroups':groups,'affordable':affordable,'mode':o['mode'],'facilities':[],'routes':[],'meanDistance':sum(ds)/len(ds) if ds else 0})
     cells.sort(key=lambda c:c['meanDistance'])

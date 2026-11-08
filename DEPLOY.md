@@ -29,6 +29,7 @@ GitHub에서 새 저장소를 만들 때 **Private**를 선택합니다.
 - `route_server.py`, `recommendation.py`, `gis_buildings.py`
 - `requirements.txt`, `.python-version`, `render.yaml`
 - `data/housing-candidates.json`, `data/gis-building-cells.json`
+- `data/location-codes.json` (미리 연결한 법정동 코드. 첫 요청의 주소 API 71회 호출 방지)
 - `.gitignore`, `.env.example`, 이 문서
 
 두 JSON은 서버 실행에 필요하므로 비공개 저장소에는 포함합니다. 웹 URL로 제공하지는 않습니다.
