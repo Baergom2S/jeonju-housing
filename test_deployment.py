@@ -1,0 +1,70 @@
+"""Run with python -m unittest test_deployment. No live API calls or secrets printed."""
+import json
+import unittest
+from unittest.mock import patch
+import recommendation as engine
+import route_server as server
+
+
+class DeploymentTests(unittest.TestCase):
+    def setUp(self):
+        self.client=server.app.test_client()
+        server.HITS.clear()
+
+    def test_public_files_and_private_paths(self):
+        for path in ('/','/map.js','/routes.js','/health'):
+            with self.client.get(path) as response:
+                self.assertEqual(response.status_code,200,path)
+        for path in ('/.env','/route_server.py','/recommendation.py','/data/housing-candidates.json','/data/gis-building-cells.json','/gis/cells','/TEST.html','/../.env'):
+            self.assertEqual(self.client.get(path).status_code,404,path)
+        self.assertEqual(set(self.client.get('/config').json),{'kakaoJavascriptKey'})
+
+    def test_origins(self):
+        with patch.dict('os.environ',{'PUBLIC_ORIGIN':'https://housing.example'}):
+            self.assertEqual(self.client.get('/config',headers={'Origin':'https://housing.example'}).status_code,200)
+            self.assertEqual(self.client.get('/config',headers={'Origin':'https://other.example'}).status_code,403)
+
+    def test_invalid_requests_do_not_call_upstream(self):
+        with patch.object(server,'api',side_effect=AssertionError('unexpected network')):
+            for payload in ({},[],{'region':{'lat':float('nan'),'lng':127},'destinations':[{}]}, {'region':{'lat':35.8,'lng':127.1},'destinations':[{}]*6}):
+                self.assertEqual(self.client.post('/api/recommend',json=payload).status_code,400)
+            self.assertEqual(self.client.post('/api/route',json=[]).status_code,400)
+            self.assertEqual(self.client.post('/api/recommend',data='{',content_type='application/json').status_code,400)
+            self.assertEqual(self.client.post('/api/recommend',data='x'*17000,content_type='application/json').status_code,413)
+
+    def test_rate_limit(self):
+        for _ in range(30): self.client.post('/api/route',json={})
+        self.assertEqual(self.client.post('/api/route',json={}).status_code,429)
+
+    def test_price_quantiles(self):
+        ts=[{'deal':'월세','area':30,'price':1000,'rent':r,'kind':'아파트'} for r in (20,40,60,80)]
+        _,groups,affordable=engine.summaries(ts,1000,40)
+        self.assertEqual(affordable,2)
+        self.assertEqual((groups[0]['median'],groups[0]['low'],groups[0]['high']),(50,35,65))
+
+    def test_recommendation_filters_and_no_raw_trades(self):
+        center={'lat':35.8,'lng':127.1}
+        cells=[{'key':str(i),'x':i,'y':0,'center':center,'useCounts':{'아파트':10},'dongCounts':{'5211110100':10},'total':10,'residential':10} for i in (1,2)]
+        raw={'buildings':[{'location':'전주시 시험동','kind':'아파트','trades':[{'deal':'월세','area':30,'price':1000,'rent':40,'private_marker':'SECRET_TRADE'}]}],'neighborhoods':{}}
+        def api(path,params):
+            if path=='/local/category': return {'documents':[{'place_name':'시설','x':'127.1','y':'35.8','distance':'100'}]}
+            raise AssertionError(path)
+        payload={'region':center,'destinations':[center],'categories':['CS2'],'budget':True}
+        with patch.object(engine,'dataset',return_value=raw),patch.object(engine,'location_codes',return_value={'5211110100':'전주시 시험동'}),patch.object(engine,'route',side_effect=[None,{'seconds':600,'costSeconds':600,'walkSeconds':0,'transfers':0,'segments':[]}]):
+            result=engine.recommend(payload,{'cells':cells},api)
+        self.assertEqual(len(result['cells']),1)
+        self.assertEqual(result['cells'][0]['rank'],1)
+        self.assertNotIn('SECRET_TRADE',json.dumps(result))
+        self.assertNotIn('trades',json.dumps(result))
+
+    def test_bus_limits_and_cost(self):
+        data={'routes':[{'properties':{'type':'BUS','totalTime':1000,'transfers':0},'steps':[{'properties':{'type':'WALKING','time':200}},{'properties':{'type':'BUS'},'path':{'points':[[127.1,35.8],[127.2,35.9]]}}]}]}
+        p={'lat':35.8,'lng':127.1}
+        limits={'maxSeconds':1200,'maxTransfers':0,'maxWalkSeconds':300}
+        r=engine.route(p,p,'bus',limits,lambda *args:data)
+        self.assertEqual(r['costSeconds'],1100)
+        limits['maxWalkSeconds']=100
+        self.assertIsNone(engine.route(p,p,'bus',limits,lambda *args:data))
+
+
+if __name__=='__main__': unittest.main()

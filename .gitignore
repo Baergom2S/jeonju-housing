@@ -1,0 +1,10 @@
+
+.env
+.env.*
+!.env.example
+__pycache__/
+.venv/
+.runtime/
+*.zip
+새 폴더/
+data/실거래가_*/
