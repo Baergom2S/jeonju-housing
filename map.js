@@ -272,8 +272,8 @@ function renderCells(cells) {
       polygons.push(polygon);
       path.forEach(point => bounds.extend(point));
     }
-    const label = element('button', cell.rank ? String(cell.rank) : cell.anchor.dong);
-    label.className = cell.rank ? 'map-label' : 'map-label dong-label'; label.type = 'button';
+    const label = element('button', cell.rank ? String(cell.rank) : '·');
+    label.className = 'map-label'; label.type = 'button';
     label.setAttribute('aria-label', `${cell.anchor.dong} 시세 보기`);
     if (map) labels.push(new kakao.maps.CustomOverlay({ map, position: position(cell.center), content: label }));
     const card = element('article');
