@@ -77,6 +77,24 @@ def summaries(trades, deposit, rent):
     return text, output, affordable
 
 
+def price_table(trades):
+    totals = defaultdict(lambda: [0, 0, 0])
+    for trade in trades:
+        area = trade['area']
+        band = 'small' if area <= 40 else 'medium-small' if area <= 60 else 'medium' if area <= 85 else 'large'
+        total = totals[band, trade['kind'], trade['deal']]
+        total[0] += 1
+        total[1] += trade['price']
+        if trade['deal'] == '월세':
+            total[2] += trade['rent']
+    return [
+        {'band': band, 'kind': kind, 'deal': deal, 'count': count,
+         'price': round(price / count, 1),
+         'rent': round(rent / count, 1) if deal == '월세' else None}
+        for (band, kind, deal), (count, price, rent) in totals.items()
+    ]
+
+
 def segment(step, bus):
     p = step.get('properties', {})
     points = [{'lng': float(v[0]), 'lat': float(v[1])} for v in (step.get('path') or {}).get('points', [])]
@@ -164,10 +182,11 @@ def recommend(payload, gis, api):
         locations=sorted({codes[c.replace('4511','5211',1)] for c in base['dongCounts'] if c.replace('4511','5211',1) in codes})
         location_key=tuple(locations)
         if location_key not in price_cache:
-            price_cache[location_key]=summaries([t for loc in locations for t in trades_by_location[loc]],o['deposit'],o['rent'])
-        price, groups, affordable=price_cache[location_key]
+            trades = [t for loc in locations for t in trades_by_location[loc]]
+            price_cache[location_key] = (*summaries(trades, o['deposit'], o['rent']), price_table(trades))
+        price, groups, affordable, table = price_cache[location_key]
         ds=[distance(base['center'],d) for d in o['destinations']]
-        cells.append({'key':base['key'],'x':base['x'],'y':base['y'],'center':base['center'],'useCounts':base['useCounts'],'buildings':buildings,'anchor':{'dong':'·'.join(loc.split()[-1] for loc in locations) or '주거','name':'GIS 주거구역'},'kind':'아파트 거래 구역' if all(b['kind']=='아파트' for b in buildings) else '일반·혼합 주택 거래 구역','gis':True,'price':price,'priceGroups':groups,'affordable':affordable,'mode':o['mode'],'facilities':[],'routes':[],'meanDistance':sum(ds)/len(ds) if ds else 0})
+        cells.append({'key':base['key'],'x':base['x'],'y':base['y'],'center':base['center'],'useCounts':base['useCounts'],'buildings':buildings,'anchor':{'dong':'·'.join(loc.split()[-1] for loc in locations) or '주거','name':'GIS 주거구역'},'kind':'아파트 거래 구역' if all(b['kind']=='아파트' for b in buildings) else '일반·혼합 주택 거래 구역','gis':True,'price':price,'priceGroups':groups,'priceTable':table,'tradePeriod':data.get('period'),'affordable':affordable,'mode':o['mode'],'facilities':[],'routes':[],'meanDistance':sum(ds)/len(ds) if ds else 0})
     cells.sort(key=lambda c:c['meanDistance'])
     if not o['evaluate']: return {'cells':cells,'excluded':excluded,'message':f'GIS 건물 기반 {len(cells)}개 주거구역 표시 · 가격은 법정동 단위 참고가격입니다.'}
     reachable=[]; error=''

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>전주 주거지역 추천 · 0.0.0</title>
+<title>전주 주거지역 추천 · 0.0.1</title>
 <style>
 *{box-sizing:border-box} body{margin:0;font:14px/1.5 system-ui,sans-serif;color:#222}
 header{padding:10px 16px;border-bottom:1px solid #ccc} h1{font-size:18px;margin:0}
@@ -20,39 +20,37 @@ article{padding:8px;border-bottom:1px solid #ccc} article.selected{background:#e
 .result-select{text-align:left;font-weight:600}.map-label{background:white;color:#245aab;border:2px solid #245aab;border-radius:50%;width:30px;height:30px;padding:0}
 .note{color:#555;font-size:12px}
 @media(max-width:700px){main{grid-template-columns:1fr;height:auto}aside{max-height:52dvh}#map{height:55dvh}}
+.result-select{width:100%;background:white;border:1px solid #d4deed;border-radius:8px;padding:8px 10px;color:#163c76}
+.candidate-details{padding:8px 2px;font-size:13px}
+.detail-tabs{display:flex;gap:6px;flex-wrap:wrap}
+.detail-tabs button{border:1px solid #b7c7dd;border-radius:6px;background:#fff}
+.detail-tabs button[aria-pressed=true]{background:#245aab;color:white}
+.price-table{width:100%;border-collapse:collapse;font-size:12px;margin-top:8px;background:#fff}
+.price-table th,.price-table td{padding:6px 3px;text-align:left;border-bottom:1px solid #dbe3ef;overflow-wrap:anywhere}
+.price-table thead{background:#eaf1fc}
+.price-table small{display:block;color:#555}
+
 </style>
 </head>
 <body>
 <header>
-<h1>전주 주거지역 추천 <small>0.0.0</small></h1>
-<p class="note">GIS 건물 용도 기반 500m 구역 · 최근 1년 거래 참고가격 · VWorld 건물 용도·단지 경계 연결 전</p>
+<h1>전주 주거지역 추천 <small>0.0.1</small></h1>
+<p class="note">GIS 건물 용도 기반 500m 구역 · 최근 1년 거래 참고가격</p>
 </header>
 <main>
 <aside>
 <fieldset id="controls" disabled>
-<form id="region-form">
-<h2>1. 지역 선택</h2>
-<label for="region-query">지역명 또는 주소</label>
-<input id="region-query" type="text" placeholder="전주시 금암동">
-<button>지역 검색</button><button id="reset-region" type="button">전주시 기준</button>
-<div id="region-results"></div>
-<p>선택 지역 <strong id="selected-region">전주시</strong></p>
-<label for="radius">선택 지역 중심 검색 반경</label>
-<select id="radius"><option value="2">2km</option><option value="5">5km</option><option value="10">10km</option><option value="20" selected>20km</option></select>
-<p class="note">현재 데이터 범위는 전주시입니다. 검색 반경은 후보 건물 위치에 적용됩니다.</p>
+<section>
 <button id="show-all" type="button">구역·시세 전체 보기</button>
-<label for="min-buildings">일반 주거구역의 최소 주거 건물 수</label>
-<input id="min-buildings" type="number" min="1" max="100" value="3" required>
-<p class="note">아파트 포함 구역은 유지하고, 일반 주거구역은 실제 GIS 주거 건물 수로 소규모 후보를 거릅니다. 주거 건물이 없는 구역은 제외합니다. 공장·상업시설 수도 함께 표시합니다.</p>
-</form>
+</section>
 <form id="destination-form">
-<h2>2. 주요 목적지</h2>
+<h2>1. 주요 목적지</h2>
 <label for="destination-query">학교·회사 등 장소 이름</label>
 <input id="destination-query" type="text" placeholder="전주대학교">
 <button>장소 검색</button><div id="destination-results"></div><ul id="destinations"></ul>
 </form>
 <section>
-<h2>3. 생활 조건</h2>
+<h2>2. 생활 조건</h2>
 <label for="travel-mode">이동수단</label>
 <select id="travel-mode"><option value="bus">버스</option><option value="walk">도보</option><option value="car">자동차</option></select>
 <label for="max-travel-minutes">목적지별 최대 이동시간 (분)</label>

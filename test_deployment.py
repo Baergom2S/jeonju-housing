@@ -57,6 +57,28 @@ class DeploymentTests(unittest.TestCase):
         self.assertNotIn('SECRET_TRADE',json.dumps(result))
         self.assertNotIn('trades',json.dumps(result))
 
+    def test_price_table_area_boundaries_and_single_trade(self):
+        trades = [
+            {'deal':'월세','area':area,'price':1000,'rent':40,'kind':'아파트'}
+            for area in (40, 60, 85, 86)
+        ]
+        table = engine.price_table(trades)
+        self.assertEqual({row['band'] for row in table}, {'small','medium-small','medium','large'})
+        self.assertTrue(all(row['count'] == 1 and row['price'] == 1000 and row['rent'] == 40 for row in table))
+        self.assertEqual(engine.price_table([]), [])
+
+    def test_price_table_separates_housing_and_deal_types(self):
+        trades = [
+            {'deal':'매매','area':30,'price':8000,'rent':0,'kind':'아파트'},
+            {'deal':'매매','area':30,'price':10000,'rent':0,'kind':'아파트'},
+            {'deal':'전세','area':30,'price':6000,'rent':0,'kind':'아파트'},
+            {'deal':'월세','area':30,'price':500,'rent':30,'kind':'오피스텔'},
+        ]
+        table = engine.price_table(trades)
+        sale = next(row for row in table if row['deal'] == '매매')
+        self.assertEqual((sale['count'],sale['price'],sale['rent']), (2,9000,None))
+        self.assertEqual(len(table), 3)
+
     def test_bus_limits_and_cost(self):
         data={'routes':[{'properties':{'type':'BUS','totalTime':1000,'transfers':0},'steps':[{'properties':{'type':'WALKING','time':200}},{'properties':{'type':'BUS'},'path':{'points':[[127.1,35.8],[127.2,35.9]]}}]}]}
         p={'lat':35.8,'lng':127.1}
