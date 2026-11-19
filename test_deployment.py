@@ -126,6 +126,26 @@ class DeploymentTests(unittest.TestCase):
             engine.route(start,start,'bus',dict(limits,maxWalkSeconds=0),None)
             self.assertEqual(lookup.call_count, 1)
 
+    def test_region_geometry_without_grid_coordinates_or_trades(self):
+        center = {'lat':35.8,'lng':127.1}
+        geometry = {'type':'Polygon','coordinates':[[[127.1,35.8],[127.101,35.8],[127.1,35.801],[127.1,35.8]]]}
+        cell = {'key':'road-1','center':center,'geometry':geometry,'useCounts':{'단독주택':3},
+                'dongCounts':{'5211110100':3},'total':3,'residential':3}
+        with patch.object(engine,'dataset',return_value={'buildings':[],'neighborhoods':{}}), \
+             patch.object(engine,'location_codes',return_value={'5211110100':'전주시 시험동'}):
+            result = engine.recommend({'region':center,'evaluate':False}, {'cells':[cell]}, None)
+        self.assertEqual(result['cells'][0]['geometry'], geometry)
+        self.assertEqual(result['cells'][0]['priceTable'], [])
+
+    def test_only_requested_region_footprints_are_returned(self):
+        geometries = [{'type':'Polygon','coordinates':[]}]
+        with patch.object(server,'residential_footprints',return_value={'road-1':geometries}):
+            response = self.client.get('/api/region/road-1/buildings')
+            self.assertEqual(response.json, {'count':1,'geometries':geometries})
+            self.assertEqual(self.client.get('/api/region/unknown/buildings').status_code,404)
+        for path in ('/data/residential-regions.json','/data/residential-footprints.json','/cache/roads.json'):
+            self.assertEqual(self.client.get(path).status_code,404)
+
     def test_bus_limits_and_cost(self):
         data={'routes':[{'properties':{'type':'BUS','totalTime':1000,'transfers':0},'steps':[{'properties':{'type':'WALKING','time':200}},{'properties':{'type':'BUS'},'path':{'points':[[127.1,35.8],[127.2,35.9]]}}]}]}
         p={'lat':35.8,'lng':127.1}

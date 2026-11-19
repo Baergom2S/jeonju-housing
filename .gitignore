@@ -8,3 +8,5 @@ __pycache__/
 *.zip
 새 폴더/
 data/실거래가_*/
+
+.residential-cache/

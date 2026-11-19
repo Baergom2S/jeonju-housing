@@ -6,6 +6,7 @@ import time
 import urllib.request
 import urllib.error
 from collections import OrderedDict, defaultdict, deque
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlencode
 from flask import Flask, request, jsonify, send_file
@@ -135,6 +136,19 @@ def local(search_type):
     params={k:v for k,v in request.args.items() if k in allowed}
     try: return jsonify(api(path,params))
     except ValueError as e: return jsonify(message=str(e)),502
+
+
+@lru_cache(maxsize=1)
+def residential_footprints():
+    return json.loads((ROOT / 'data/residential-footprints.json').read_text(encoding='utf-8'))
+
+
+@app.get('/api/region/<region_key>/buildings')
+def region_buildings(region_key):
+    geometries = residential_footprints().get(region_key)
+    if geometries is None:
+        return missing(None)
+    return jsonify(geometries=geometries, count=len(geometries))
 
 
 @app.post('/api/recommend')

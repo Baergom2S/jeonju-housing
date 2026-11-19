@@ -2,6 +2,7 @@
 import json, math, time, hashlib, threading, urllib.request, urllib.parse, xml.etree.ElementTree as ET
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 
 ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / 'data' / 'gis-building-cells.json'
@@ -75,8 +76,16 @@ def aggregate(features):
         cell['total']+=1;cell['residential']+=int(is_home(kind));count+=1
     return {'source':'VWorld 용도별건물정보 WFS (dt_d198)','updated':time.strftime('%Y-%m-%d'),'cellSize':500,'buildingCount':count,'coverage':list(BBOX),'cells':list(cells.values())}
 
+@lru_cache(maxsize=1)
+def prepared_cells():
+    return json.loads((ROOT / 'data/residential-regions.json').read_text(encoding='utf-8'))
+
+
 def get_cells(key,domain='http://127.0.0.1:5500'):
     with LOCK:
+        prepared = ROOT / 'data/residential-regions.json'
+        if prepared.exists():
+            return prepared_cells()
         if CACHE.exists():return json.loads(CACHE.read_text(encoding='utf-8'))
         if not key:raise ValueError('.env의 VWORLD_API_KEY를 입력해 주세요.')
         a,b,c,d=BBOX;m=(a+c)/2;n=(b+d)/2

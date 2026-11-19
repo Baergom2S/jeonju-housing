@@ -13,6 +13,61 @@ let routeLayers = [];
 let busy = false;
 let destinationRequest = 0;
 let displayedCells = [];
+let polygonGroups = [];
+let selectedCellIndex = -1;
+function updateRegionStyles() {
+  const zoomedOut = map && map.getLevel() >= 6;
+  polygonGroups.forEach((layers, index) => layers.forEach(shape => {
+    const selected = index === selectedCellIndex;
+    shape.setOptions({fillOpacity:selected ? .35 : .16,strokeWeight:selected ? 2 : 1,
+      strokeColor:selected ? '#14745c' : '#7ba999',strokeOpacity:selected ? .95 : zoomedOut ? 0 : .4});
+  }));
+}
+let buildingLayers = [];
+let buildingRequest = 0;
+let activeBuildingToggle;
+const buildingCache = new Map();
+
+function clearBuildingLayers() {
+  buildingRequest++;
+  buildingLayers.forEach(layer => layer.setMap(null));
+  buildingLayers = [];
+  if (activeBuildingToggle) activeBuildingToggle.checked = false;
+  activeBuildingToggle = null;
+}
+
+function geometryPaths(geometry) {
+  const parts = geometry.type === 'Polygon' ? [geometry.coordinates] : geometry.coordinates;
+  return parts.map(rings => rings.map(ring => ring.map(([lng, lat]) => position({lat, lng}))));
+}
+
+async function toggleBuildings(cell, input, message) {
+  clearBuildingLayers();
+  if (!input.checked) { message.textContent = ''; return; }
+  activeBuildingToggle = input;
+  const request = buildingRequest;
+  input.disabled = true;
+  message.textContent = '건물 도형을 불러오고 있습니다.';
+  try {
+    let geometries = buildingCache.get(cell.key);
+    if (!geometries) {
+      const response = await fetch(`/api/region/${encodeURIComponent(cell.key)}/buildings`);
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || '건물 도형 조회 실패');
+      geometries = result.geometries;
+      buildingCache.set(cell.key, geometries);
+    }
+    if (request !== buildingRequest) return;
+    geometries.forEach(geometry => geometryPaths(geometry).forEach(path => {
+      buildingLayers.push(new kakao.maps.Polygon({map, path, strokeColor:'#315b4c',
+        strokeWeight:1,strokeOpacity:.7,fillColor:'#4c8b70',fillOpacity:.4,zIndex:2}));
+    }));
+    message.textContent = `주거 건물 ${geometries.length}동 · 현재 매물·공실 여부와는 별개입니다.`;
+  } catch (error) {
+    if (request === buildingRequest) { input.checked = false; message.textContent = error.message; }
+  } finally { input.disabled = false; }
+}
+
 
 function status(message) { $('status').textContent = message; }
 function searchError(operation) {
@@ -33,6 +88,9 @@ function element(tag, text) {
 }
 function clearLayers() {
   clearRoute();
+  clearBuildingLayers();
+  polygonGroups = [];
+  selectedCellIndex = -1;
   [...polygons, ...markers, ...labels].forEach((layer) => layer.setMap(null));
   polygons = []; markers = []; labels = [];
   $('results').replaceChildren();
@@ -263,16 +321,24 @@ function renderCells(cells) {
   const bounds = map ? new kakao.maps.LatLngBounds() : null;
   const cards = [];
   cells.forEach((cell, index) => {
-    let polygon;
+    const group = [];
     if (map) {
-      const path = [[0, 0], [1, 0], [1, 1], [0, 1]].map(([dx, dy]) =>
-        position(unproject((cell.x + dx) * CELL_SIZE, (cell.y + dy) * CELL_SIZE)));
-      polygon = new kakao.maps.Polygon({ map, path, strokeWeight: 2,
-        strokeColor: cell.rank ? '#245aab' : '#777777',
-        fillColor: cell.rank ? '#5596e8' : '#aaaaaa', fillOpacity: 0.2 });
-      polygons.push(polygon);
-      path.forEach(point => bounds.extend(point));
+      let paths;
+      if (cell.geometry) {
+        paths = geometryPaths(cell.geometry);
+      } else {
+        const ring = [[0,0],[1,0],[1,1],[0,1]].map(([dx,dy]) =>
+          position(unproject((cell.x+dx)*CELL_SIZE,(cell.y+dy)*CELL_SIZE)));
+        paths = [[ring]];
+      }
+      paths.forEach(path => {
+        const polygon = new kakao.maps.Polygon({map, path, strokeWeight:1,strokeColor:'#7ba999',
+          strokeOpacity:.4,fillColor:'#8ac8af',fillOpacity:.16});
+        group.push(polygon); polygons.push(polygon);
+        path.forEach(ring => ring.forEach(point => bounds.extend(point)));
+      });
     }
+    polygonGroups.push(group);
     const label = element('button', cell.rank ? String(cell.rank) : '·');
     label.className = 'map-label'; label.type = 'button';
     label.setAttribute('aria-label', `${cell.anchor.dong} 시세 보기`);
@@ -310,7 +376,14 @@ function renderCells(cells) {
       button.onclick = () => openTab(name);
       tabs.append(button); tabButtons.set(name, button);
     }
-    details.append(tabs, panel); card.append(details);
+    const buildingLabel = element('label');
+    const buildingToggle = element('input');
+    buildingToggle.type = 'checkbox';
+    buildingToggle.disabled = !map;
+    buildingLabel.append(buildingToggle, ' 주거 건물 도형 표시');
+    const buildingMessage = element('p'); buildingMessage.className = 'note';
+    buildingToggle.onchange = () => toggleBuildings(cell, buildingToggle, buildingMessage);
+    details.append(buildingLabel, buildingMessage, tabs, panel); card.append(details);
     const choose = (tab = '시세') => {
       if (busy) return;
       cards.forEach((node, i) => {
@@ -318,8 +391,11 @@ function renderCells(cells) {
         node.querySelector('.candidate-details').hidden = i !== index;
         node.querySelector('.result-select').setAttribute('aria-expanded', String(i === index));
       });
+      clearBuildingLayers();
+      buildingMessage.textContent = '';
       openTab(tab);
-      polygons.forEach((shape, i) => shape.setOptions({ fillOpacity: i === index ? 0.5 : 0.15 }));
+      selectedCellIndex = index;
+      updateRegionStyles();
       markers.forEach(marker => marker.setMap(null));
       markers = map ? cell.facilities.filter(facility => facility.place).map(facility =>
         new kakao.maps.Marker({ map, position: position(facility.place), title: facility.place.name })) : [];
@@ -356,9 +432,10 @@ function renderCells(cells) {
     });
     select.setAttribute('aria-expanded', 'false');
     select.onclick = () => choose(); label.onclick = () => choose();
-    if (polygon) kakao.maps.event.addListener(polygon, 'click', () => choose());
+    group.forEach(polygon => kakao.maps.event.addListener(polygon, 'click', () => choose()));
     cards.push(card); $('results').append(card);
   });
+  updateRegionStyles();
   if (map && cells.length) {
     destinations.forEach((point) => bounds.extend(position(point)));
     map.setBounds(bounds);
@@ -395,6 +472,7 @@ async function startMap() {
       if (completed) return;
       clearTimeout(timer); completed = true;
       map = new kakao.maps.Map($('map'), { center: position(region), level: 8 });
+      kakao.maps.event.addListener(map, 'zoom_changed', updateRegionStyles);
       places = new kakao.maps.services.Places();
       geocoder = new kakao.maps.services.Geocoder();
       $('controls').disabled = false;
