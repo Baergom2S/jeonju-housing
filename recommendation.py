@@ -102,7 +102,7 @@ def segment(step, bus):
     return {'name': (', '.join(v['name'] for v in p.get('vehicles', [])) or p.get('guidance') or '버스') if bus else '도보 경로', 'from': stops[0].get('name', '승차 정류장') if stops else '승차 정류장', 'to': stops[-1].get('name', '하차 정류장') if stops else '하차 정류장', 'points': points, 'start': points[0] if points else None, 'end': points[-1] if points else None, 'color': '#245aab' if bus else '#258649'}
 
 
-def route(start, end, mode, limits, api):
+def transport_route(start, end, mode, limits, api):
     if mode == 'car':
         params = {'origin': f"{start['lng']},{start['lat']}", 'destination': f"{end['lng']},{end['lat']}", 'summary': 'false'}
     else:
@@ -148,6 +148,38 @@ def route(start, end, mode, limits, api):
     return min(valid, key=lambda r:r['costSeconds']) if valid else None
 
 
+def route(start, end, mode, limits, api):
+    """버스 선택 시 허용 도보시간 안의 도보 경로도 비교한다."""
+    if mode != 'bus':
+        result = transport_route(start, end, mode, limits, api)
+        if result is not None:
+            result['mode'] = mode
+        return result
+
+    candidates = []
+    errors = []
+    modes = [('bus', limits)]
+    if limits['maxWalkSeconds'] > 0:
+        walking_limits = dict(limits, maxSeconds=min(limits['maxSeconds'], limits['maxWalkSeconds']))
+        modes.append(('walk', walking_limits))
+    for travel_mode, travel_limits in modes:
+        try:
+            result = transport_route(start, end, travel_mode, travel_limits, api)
+            if result is not None:
+                result['mode'] = travel_mode
+                if travel_mode == 'walk':
+                    # 버스의 도보 구간과 같은 50% 보행 부담을 적용한다.
+                    result['costSeconds'] = result['seconds'] * 1.5
+                candidates.append(result)
+        except (ValueError, KeyError, TypeError, OSError) as error:
+            errors.append(error)
+    if candidates:
+        return min(candidates, key=lambda result: (result['costSeconds'], result['seconds']))
+    if errors:
+        raise errors[0]
+    return None
+
+
 def options(payload):
     if not isinstance(payload, dict): raise ValueError('요청 형식 오류')
     mode = payload.get('mode','bus')
@@ -161,6 +193,24 @@ def options(payload):
     return dict(region=point(payload['region']), destinations=[point(d) for d in ds], mode=mode, selected=selected, categories=list(dict.fromkeys(cats)), evaluate=evaluate,
         radius=number(payload.get('radius',20),.1,20)*1000, minimum=number(payload.get('minimum',3),1,100), limit=int(number(payload.get('limit',12),1,50)), deposit=number(payload.get('deposit',5000),0,1e10), rent=number(payload.get('rent',60),0,1e8), budget=bool(payload.get('budget',False)),
         limits={'maxSeconds':number(payload.get('maxMinutes',60),1,240)*60,'maxTransfers':number(payload.get('maxTransfers',1),0,2),'maxWalkSeconds':number(payload.get('maxWalkMinutes',15),0,120)*60})
+
+
+def select_spread_candidates(candidates, limit):
+    """가까운 후보부터 고르며 후보 간 목표 간격을 1km, 500m, 0m로 완화한다."""
+    ordered = sorted(candidates, key=lambda item: (item['meanDistance'], str(item['key'])))
+    selected = []
+    selected_keys = set()
+    for spacing in (1000, 500, 0):
+        for candidate in ordered:
+            if len(selected) >= limit:
+                return selected
+            if candidate['key'] in selected_keys:
+                continue
+            if any(distance(candidate['center'], chosen['center']) < spacing for chosen in selected):
+                continue
+            selected.append(candidate)
+            selected_keys.add(candidate['key'])
+    return selected
 
 
 def recommend(payload, gis, api):
@@ -190,7 +240,7 @@ def recommend(payload, gis, api):
     cells.sort(key=lambda c:c['meanDistance'])
     if not o['evaluate']: return {'cells':cells,'excluded':excluded,'message':f'GIS 건물 기반 {len(cells)}개 주거구역 표시 · 가격은 법정동 단위 참고가격입니다.'}
     reachable=[]; error=''
-    for cell in cells[:o['limit']]:
+    for cell in select_spread_candidates(cells, o['limit']):
         try:
             for d in o['destinations']:
                 r=route(cell['center'],d,o['mode'],o['limits'],api)

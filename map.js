@@ -59,11 +59,12 @@ function validRouteLimits() {
 function showRoute(cell, destinationIndex) {
   clearRoute();
   const route = cell.routes[destinationIndex];
+  const routeMode = route.mode || cell.mode;
   const destination = destinations[destinationIndex];
   const details = $('route-details');
   details.replaceChildren(element('p', `${cell.anchor.dong} 구역 중심 → ${destination.name}`));
-  details.append(element('p', `${modeName(cell.mode)} ${minutes(route.seconds)}`));
-  if (cell.mode === 'bus') {
+  details.append(element('p', `${modeName(routeMode)} ${minutes(route.seconds)}`));
+  if (routeMode === 'bus') {
     details.append(element('p', `환승 ${route.transfers}회 · 도보 ${minutes(route.walkSeconds)} 포함 · 지도에는 버스 구간만 표시합니다.`));
   }
   const bounds = new kakao.maps.LatLngBounds();
@@ -72,7 +73,7 @@ function showRoute(cell, destinationIndex) {
   routeLayers.push(new kakao.maps.Marker({ map, position: position(cell.center), title: '주거구역 중심 출발' }));
   let drawn = 0;
   route.segments.forEach((segment) => {
-    if (cell.mode === 'bus') {
+    if (routeMode === 'bus') {
       details.append(element('p', `${segment.name} · ${segment.from} 승차 → ${segment.to} 하차`));
       [segment.start, segment.end].forEach((point) => {
         if (Number.isFinite(point?.lat) && Number.isFinite(point?.lng)) {
@@ -88,7 +89,7 @@ function showRoute(cell, destinationIndex) {
   });
   if (!drawn) details.append(element('p', '응답에 경로 도형이 없어 지도에 경로선을 표시할 수 없습니다.'));
   map.setBounds(bounds);
-  status(`${destination.name}까지 ${modeName(cell.mode)} 경로를 표시했습니다. 예상 소요시간 ${minutes(route.seconds)}입니다.`);
+  status(`${destination.name}까지 ${modeName(routeMode)} 경로를 표시했습니다. 예상 소요시간 ${minutes(route.seconds)}입니다.`);
 }
 function invalidate(message) { clearLayers(); status(message); }
 function refreshDestinationMarkers() {
@@ -282,7 +283,7 @@ function renderCells(cells) {
     select.type = 'button';
     card.append(select);
     if (cell.rank) card.append(element('p', destinations.map((d, i) =>
-      `${d.name} · ${modeName(cell.mode)} ${minutes(cell.routes[i].seconds)}`).join(' / ')));
+      `${d.name} · ${modeName(cell.routes[i].mode || cell.mode)} ${minutes(cell.routes[i].seconds)}`).join(' / ')));
     const details = element('div');
     details.className = 'candidate-details';
     details.hidden = true;

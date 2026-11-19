@@ -79,14 +79,62 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual((sale['count'],sale['price'],sale['rent']), (2,9000,None))
         self.assertEqual(len(table), 3)
 
+    def test_spread_candidates_prioritize_separation_then_fill(self):
+        candidates = [
+            {'key':str(i), 'meanDistance':i, 'center':{'lat':35.8,'lng':127.1+offset}}
+            for i, offset in enumerate((0,.001,.002,.02,.04))
+        ]
+        selected = engine.select_spread_candidates(candidates, 3)
+        self.assertEqual([item['key'] for item in selected], ['0','3','4'])
+        filled = engine.select_spread_candidates(candidates, 5)
+        self.assertEqual(len({item['key'] for item in filled}), 5)
+        self.assertEqual(engine.select_spread_candidates([], 12), [])
+        self.assertEqual(engine.select_spread_candidates(candidates, 0), [])
+
+    def test_bus_mode_compares_walking_per_destination(self):
+        start = {'lat':35.8,'lng':127.1}
+        limits = {'maxSeconds':3600,'maxTransfers':1,'maxWalkSeconds':900}
+        def api(path, params):
+            if path == '/routes/bus':
+                return {'routes':[{'properties':{'type':'BUS','totalTime':1200,'transfers':0},'steps':[
+                    {'properties':{'type':'WALKING','time':120}},
+                    {'properties':{'type':'BUS'}}]}]}
+            seconds = 600 if params['end_x'] == 127.11 else 1800
+            return {'route':{'properties':{'totalTime':seconds},'legs':[]}}
+        nearby = engine.route(start, {'lat':35.8,'lng':127.11}, 'bus', limits, api)
+        farther = engine.route(start, {'lat':35.8,'lng':127.12}, 'bus', limits, api)
+        self.assertEqual((nearby['mode'],nearby['seconds'],nearby['costSeconds']), ('walk',600,900))
+        self.assertEqual(farther['mode'], 'bus')
+        with patch.object(server,'api',side_effect=api):
+            response = self.client.post('/api/route',json={
+                'start':start,'end':{'lat':35.8,'lng':127.11},'mode':'bus','limits':limits})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json['route']['mode'], 'walk')
+
+    def test_walking_fallback_and_bus_fallback(self):
+        start = {'lat':35.8,'lng':127.1}
+        limits = {'maxSeconds':600,'maxTransfers':1,'maxWalkSeconds':900}
+        walking = {'seconds':600,'costSeconds':600,'walkSeconds':600,'transfers':0,'segments':[]}
+        with patch.object(engine,'transport_route',side_effect=[ValueError('bus unavailable'), walking]):
+            self.assertEqual(engine.route(start,start,'bus',limits,None)['mode'], 'walk')
+        bus = dict(walking, walkSeconds=100)
+        with patch.object(engine,'transport_route',side_effect=[bus, ValueError('walk unavailable')]):
+            self.assertEqual(engine.route(start,start,'bus',limits,None)['mode'], 'bus')
+        with patch.object(engine,'transport_route',return_value=None):
+            self.assertIsNone(engine.route(start,start,'bus',limits,None))
+        with patch.object(engine,'transport_route',return_value=bus) as lookup:
+            engine.route(start,start,'bus',dict(limits,maxWalkSeconds=0),None)
+            self.assertEqual(lookup.call_count, 1)
+
     def test_bus_limits_and_cost(self):
         data={'routes':[{'properties':{'type':'BUS','totalTime':1000,'transfers':0},'steps':[{'properties':{'type':'WALKING','time':200}},{'properties':{'type':'BUS'},'path':{'points':[[127.1,35.8],[127.2,35.9]]}}]}]}
         p={'lat':35.8,'lng':127.1}
         limits={'maxSeconds':1200,'maxTransfers':0,'maxWalkSeconds':300}
-        r=engine.route(p,p,'bus',limits,lambda *args:data)
+        api=lambda path,params: data if path == '/routes/bus' else {'status':'NO_RESULTS'}
+        r=engine.route(p,p,'bus',limits,api)
         self.assertEqual(r['costSeconds'],1100)
         limits['maxWalkSeconds']=100
-        self.assertIsNone(engine.route(p,p,'bus',limits,lambda *args:data))
+        self.assertIsNone(engine.route(p,p,'bus',limits,api))
 
 
 if __name__=='__main__': unittest.main()
