@@ -117,6 +117,7 @@ def index(): return send_file(ROOT / 'index.html')
 
 @app.get('/map.js')
 @app.get('/routes.js')
+@app.get('/facilities.js')
 def script(): return send_file(ROOT / request.path.lstrip('/'), mimetype='text/javascript')
 
 
@@ -165,7 +166,7 @@ def recommendation():
         result = recommend(payload,gis,api)
         if payload.get('compact',False):
             outlines = residential_outlines()
-            fields = ('key','center','anchor','mode','facilities','routes','score','rank','x','y')
+            fields = ('key','center','anchor','mode','facilities','routes','score','rank','x','y','budgetInfo')
             result = dict(result,cells=[dict(
                 {name:cell[name] for name in fields if name in cell},
                 geometry=outlines.get(cell['key'],cell.get('geometry')),
@@ -197,8 +198,10 @@ def region_details(region_key):
         selected = options({'region':base['center'], 'evaluate':False,
                             'housingType':request.args.get('housingType','all'),
                             'deposit':request.args.get('deposit',5000),
-                            'rent':request.args.get('rent',60)})
-        result = region_price_details(base,selected['selected'],selected['deposit'],selected['rent'],api)
+                            'rent':request.args.get('rent',60),
+                            'dealType':request.args.get('dealType','월세'),
+                            'priceBudget':request.args.get('priceBudget',30000)})
+        result = region_price_details(base,selected['selected'],selected['deposit'],selected['rent'],api,selected['deal'],selected['amount'])
         return jsonify(dict(result,geometry=base['geometry']))
     except (ValueError,TypeError,KeyError,OverflowError):
         return jsonify(message='시세 조회 조건을 확인해 주세요.'),400

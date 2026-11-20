@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>전주 주거지역 추천 · 1.2.1</title>
+<title>전주 주거지역 추천 · 2.1.2</title>
 <style>
 *{box-sizing:border-box} body{margin:0;font:14px/1.5 system-ui,sans-serif;color:#222}
 header{padding:10px 16px;border-bottom:1px solid #ccc} h1{font-size:18px;margin:0}
@@ -30,11 +30,13 @@ article{padding:8px;border-bottom:1px solid #ccc} article.selected{background:#e
 .price-table thead{background:#eaf1fc}
 .price-table small{display:block;color:#555}
 
+
+.map-wrap{position:relative;min-width:0}.facility-card{position:absolute;right:16px;top:16px;z-index:10;width:min(300px,calc(100% - 32px));background:white;border-radius:12px;box-shadow:0 4px 24px #0004;padding:18px}.facility-card[hidden]{display:none}.facility-card h3{margin:8px 0}.facility-card button{float:right}.facility-dot{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:6px}.facility-pin{border:2px solid white;border-radius:50%;width:30px;height:30px;color:white;font-weight:700;box-shadow:0 2px 5px #0005;margin:0}.facility-pin.active{outline:3px solid #222;transform:scale(1.2)}.facility-group{border-bottom:1px solid #ddd;padding:8px 0}.facility-place{display:block;text-align:left;width:100%;background:#f7f9fa;border:0;border-radius:5px}.facility-chips button{margin-right:5px}.facility-form{display:flex;gap:6px}.facility-form input{min-width:0}.facility-form button{white-space:nowrap}
 </style>
 </head>
 <body>
 <header>
-<h1>전주 주거지역 추천 <small>1.2.1</small></h1>
+<h1>전주 주거지역 추천 <small>2.1.2</small></h1>
 <p class="note">도로 경계·주거 건물 기반 구역 · 최근 1년 거래 참고가격</p>
 </header>
 <main>
@@ -65,16 +67,23 @@ article{padding:8px;border-bottom:1px solid #ccc} article.selected{background:#e
 <p class="note">각 구역 안의 주거 건물 위치를 기준으로 목적지까지의 소요시간을 비교합니다. 대중교통·도보는 목적지별로 이동수단을 선택합니다. 버스 경로의 지도 표시는 버스 탑승 구간을 사용합니다. 버스·도보는 카카오맵, 자동차는 카카오모빌리티 경로 API를 사용합니다.</p>
 <label for="housing-type">주택 유형</label>
 <select id="housing-type"><option value="all">전체</option><option>아파트</option><option value="연립다세대">연립·다세대</option><option>오피스텔</option><option value="단독다가구">단독·다가구</option></select>
+<label for="facility-query">가까이 살고 싶은 시설</label>
+<div class="facility-form"><input id="facility-query" type="text" maxlength="60" placeholder="예: 공원, 헬스장 또는 장소명"><button id="add-facility" type="button">조건 추가</button></div>
+<p class="note">시설 종류나 특정 장소명을 입력하세요. 후보별 가까운 검색 결과를 찾아 점수에 반영합니다. 최대 4개이며 추가 검색만큼 조회가 늘어납니다.</p>
+<div id="facility-queries" class="facility-chips"></div><p class="note">자주 쓰는 시설 빠른 선택</p>
 <div class="checks">
 <label><input name="facility" type="checkbox" value="MT1" data-name="대형마트" checked>대형마트</label>
 <label><input name="facility" type="checkbox" value="HP8" data-name="병원" checked>병원</label>
 <label><input name="facility" type="checkbox" value="CS2" data-name="편의점">편의점</label>
 <label><input name="facility" type="checkbox" value="PM9" data-name="약국">약국</label>
 </div>
-<label><input id="budget-enabled" type="checkbox">월세 예산을 점수에 반영</label>
-<label for="deposit">최대 보증금 (만원)</label><input id="deposit" type="number" min="0" value="5000">
-<label for="rent">최대 월세 (만원)</label><input id="rent" type="number" min="0" value="60">
-<p class="note">2025-10-29~2026-10-28 매매·전월세 전체 자료에서 해제 거래를 제외합니다. 구역 가격은 주택 유형·면적별로 확인할 수 있습니다. 월세 예산 평가는 60㎡ 이하 사례를 사용합니다.</p>
+<label><input id="budget-enabled" type="checkbox">예산을 점수에 반영</label>
+<label for="deal-type">거래 유형</label><select id="deal-type"><option>월세</option><option>전세</option><option>매매</option></select>
+<div id="price-budget-row" hidden><label id="price-budget-label" for="price-budget">최대 매매가 (만원)</label><input id="price-budget" type="text" inputmode="decimal" value="30000" required aria-describedby="price-budget-amount"><p id="price-budget-amount" class="note" aria-live="polite"></p></div>
+<div id="monthly-budget-row"><label for="deposit">최대 보증금 (만원)</label><input id="deposit" type="text" inputmode="decimal" value="5000" required aria-describedby="deposit-amount"><p id="deposit-amount" class="note" aria-live="polite"></p>
+<label for="rent">최대 월세 (만원)</label><input id="rent" type="text" inputmode="decimal" value="60" required aria-describedby="rent-amount"><p id="rent-amount" class="note" aria-live="polite"></p></div>
+<p id="budget-guide" class="note"></p>
+<p class="note">2025-10-29~2026-10-28 매매·전월세 전체 자료에서 해제 거래를 제외합니다. 구역 가격은 주택 유형·면적별로 확인할 수 있습니다. 예산 평가는 선택한 주택 유형의 60㎡ 이하 거래를 사용하며, 개별 매물 가격이 아닌 법정동 참고값입니다.</p>
 <button id="recommend" type="button">주거지역 추천</button>
 <label for="route-candidate-limit">한 번에 경로를 비교할 후보 수</label>
 <input id="route-candidate-limit" type="number" min="1" max="50" value="12" required>
@@ -84,11 +93,12 @@ article{padding:8px;border-bottom:1px solid #ccc} article.selected{background:#e
 <section aria-label="추천 결과"><h2>추천 후보</h2><div id="results"></div></section>
 <section aria-label="선택한 경로"><h2>경로 안내</h2><div id="route-details">추천 후보에서 목적지별 경로를 선택해 주세요.</div></section>
 </aside>
-<div id="map" aria-label="주거지역 지도"><p>지도를 불러오고 있습니다.</p></div>
+<div class="map-wrap"><div id="map" aria-label="주거지역 지도"><p>지도를 불러오고 있습니다.</p></div><section id="facility-card" class="facility-card" aria-label="시설 상세" hidden></section></div>
 </main>
 <p class="note" style="margin:6px 16px">도로 자료 © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a> · ODbL</p>
 <p id="status" role="status" aria-live="polite">지도 연결 대기 중</p>
 <script src="./routes.js"></script>
 <script src="./map.js"></script>
+<script src="./facilities.js"></script>
 </body>
 </html>

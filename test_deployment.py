@@ -11,6 +11,38 @@ class DeploymentTests(unittest.TestCase):
         self.client=server.app.test_client()
         server.HITS.clear()
 
+    def test_keyword_facilities_affect_ranking_and_validate_input(self):
+        center={'lat':35.8,'lng':127.1}
+        cells=[{'key':str(i),'center':dict(center,lng=127.1+i*.02),'geometry':{},
+                'useCounts':{'단독주택':3},'dongCounts':{},'total':3,'residential':3} for i in range(2)]
+        calls=[]
+        def api(path,params):
+            calls.append((path,params))
+            return {'documents':[{'place_name':'공원','x':str(params['x']),'y':str(params['y']),
+                                  'distance':'50' if params['x']>127.11 else '1000'}]}
+        payload={'region':center,'destinations':[center],'facilityQueries':['공원'],'categories':[]}
+        with patch.object(engine,'dataset',return_value={'buildings':[],'neighborhoods':{}}), \
+             patch.object(engine,'location_codes',return_value={}), \
+             patch.object(engine,'route',return_value={'costSeconds':600}):
+            result=engine.recommend(payload,{'cells':cells},api)
+        self.assertEqual([c['key'] for c in result['cells']],['1','0'])
+        self.assertTrue(all(path=='/local/keyword' and 'radius' not in params for path,params in calls))
+        for queries in ('공원',[''] ,['공원']*5,[1]):
+            with self.assertRaises(ValueError):engine.options(dict(payload,facilityQueries=queries))
+        self.assertEqual(engine.options(dict(payload,facilityQueries=['공원','공원']))['queries'],['공원'])
+
+    def test_purchase_and_lease_budget_tolerance(self):
+        for deal in ('매매','전세'):
+            for price,expected in ((10000,100),(10500,50),(11000,0),(12000,0)):
+                rows=[{'deal':deal,'area':40,'price':price}]
+                self.assertEqual(engine.budget_details(rows,deal,10000,0,0)['score'],expected)
+            self.assertIsNone(engine.budget_details([],deal,10000,0,0)['score'])
+            self.assertEqual(engine.budget_details([{'deal':deal,'area':40,'price':100}],deal,0,0,0)['score'],0)
+        rows=[{'deal':'매매','area':40,'price':10000},{'deal':'매매','area':40,'price':11000},{'deal':'전세','area':40,'price':1000},{'deal':'매매','area':85,'price':1000}]
+        result=engine.budget_details(rows,'매매',10000,0,0)
+        self.assertEqual((result['count'],result['reference'],result['score']),(2,10500,50))
+        with self.assertRaises(ValueError):engine.options({'region':{'lat':35.8,'lng':127.1},'evaluate':False,'dealType':'기타'})
+
     def test_public_files_and_private_paths(self):
         for path in ('/','/map.js','/routes.js','/health'):
             with self.client.get(path) as response:

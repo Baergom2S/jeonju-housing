@@ -13,6 +13,7 @@ let routeLayers = [];
 let busy = false;
 let destinationRequest = 0;
 let displayedCells = [];
+let showingAllCells = false;
 let polygonGroups = [];
 let selectedCellIndex = -1;
 function updateRegionStyles() {
@@ -127,6 +128,10 @@ function element(tag, text) {
   return node;
 }
 function clearLayers() {
+  showingAllCells = false;
+  $('show-all').textContent = '구역·시세 전체 보기';
+  $('show-all').setAttribute('aria-pressed', 'false');
+  clearFacilityView();
   clearRoute();
   clearBuildingLayers();
   clearPreciseRegion();
@@ -322,8 +327,10 @@ function priceDetails(cell, container) {
   source.className = 'note';
   container.append(source);
   if ($('budget-enabled').checked) {
-    const amount = cell.affordable == null ? '데이터 없음' : `${cell.affordable.toLocaleString('ko-KR')}건`;
-    container.append(element('p', `예산에 맞았던 60㎡ 이하 월세 거래 · ${amount}`));
+    const info=cell.budgetInfo;
+    if (!info || !info.count) container.append(element('p','예산 평가 · 데이터 없음 (예산 점수를 제외하고 평가)'));
+    else if(info.deal==='월세') container.append(element('p',`60㎡ 이하 월세 ${info.count}건 중 예산 내 ${info.affordable}건 · 예산 점수 ${info.score}점`));
+    else container.append(element('p',`60㎡ 이하 ${info.deal} 평균 ${Math.round(info.reference).toLocaleString('ko-KR')}만원 · ${info.count}건 · 예산 점수 ${info.score}점 (전체 가중치 10%)`));
   }
 }
 
@@ -334,7 +341,7 @@ function setBusy(value) {
 async function recommend(evaluate = true) {
   if (busy) return;
   if (evaluate && !destinations.length) { status('주요 목적지를 한 곳 이상 추가해 주세요.'); return; }
-  if (!$('deposit').checkValidity() || !$('rent').checkValidity()) { status('예산에는 0 이상의 금액을 입력해 주세요.'); return; }
+  if (($('deal-type').value === '월세' && (!$('deposit').checkValidity() || !$('rent').checkValidity())) || ($('deal-type').value !== '월세' && !$('price-budget').checkValidity())) { status('예산에는 0 이상의 금액을 입력해 주세요.'); return; }
   if (!validRouteLimits()) { status('최대 이동시간과 도보시간 제한을 올바르게 입력해 주세요.'); return; }
   if (!$('route-candidate-limit').checkValidity()) { status('경로 비교 후보 수를 올바르게 입력해 주세요.'); return; }
   busy = true; setBusy(true); clearLayers();
@@ -345,17 +352,20 @@ async function recommend(evaluate = true) {
       body: JSON.stringify({ evaluate, compact:true, region, destinations, mode: $('travel-mode').value,
         housingType: $('housing-type').value,
         limit: Number($('route-candidate-limit').value),
-        deposit: Number($('deposit').value), rent: Number($('rent').value), budget: $('budget-enabled').checked,
+        dealType:$('deal-type').value, priceBudget:moneyValue('price-budget'), deposit: moneyValue('deposit'), rent: moneyValue('rent'), budget: $('budget-enabled').checked,
         maxMinutes: Number($('max-travel-minutes').value), maxTransfers: Number($('max-transfers').value),
         maxWalkMinutes: Number($('max-walk-minutes').value),
-        categories: [...document.querySelectorAll('input[name="facility"]:checked')].map(input => input.value) })
+        facilityQueries: [...facilityQueries], categories: [...document.querySelectorAll('input[name="facility"]:checked')].map(input => input.value) })
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.message || '추천 서버 오류');
     const detailContext = {housingType:$('housing-type').value,
-      deposit:$('deposit').value,rent:$('rent').value};
+      deposit:moneyValue('deposit'),rent:moneyValue('rent'),dealType:$('deal-type').value,priceBudget:moneyValue('price-budget')};
     displayedCells = result.cells.map(cell => ({...cell,detailContext}));
     if (displayedCells.length) renderCells(displayedCells);
+    showingAllCells = !evaluate && displayedCells.length > 0;
+    $('show-all').textContent = showingAllCells ? '구역·시세 전체 보기 끄기' : '구역·시세 전체 보기';
+    $('show-all').setAttribute('aria-pressed', String(showingAllCells));
     status(result.message);
   } catch (error) { status(error.message); }
   finally { busy = false; setBusy(false); }
@@ -424,10 +434,7 @@ function renderCells(cells) {
         }
       }
       if (name === '주변 시설') {
-        if (!cell.facilities.length) panel.append(element('p', '선택한 주변 시설이 없습니다.'));
-        for (const facility of cell.facilities) panel.append(element('p', facility.place
-          ? `${facility.name} · ${km(facility.place.meters)} · ${facility.place.name}`
-          : `${facility.name} · 반경 1.5km 내 검색 결과 없음`));
+        mountFacilityBrowser(cell, panel);
       }
       if (name === '경로') panel.append(routeActions);
     }
@@ -459,9 +466,7 @@ function renderCells(cells) {
       selectedCellIndex = index;
       updateRegionStyles();
       showPreciseRegion(cell);
-      markers.forEach(marker => marker.setMap(null));
-      markers = map ? cell.facilities.filter(facility => facility.place).map(facility =>
-        new kakao.maps.Marker({ map, position: position(facility.place), title: facility.place.name })) : [];
+      if (activeFacilityCell !== cell) clearFacilityView();
       clearRoute();
       if (map) map.panTo(position(cell.center));
       card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -548,8 +553,16 @@ async function startMap() {
 
 $('destination-form').addEventListener('submit', searchDestination);
 $('recommend').addEventListener('click', () => recommend());
-$('show-all').addEventListener('click', () => recommend(false));
-['housing-type', 'deposit', 'rent', 'budget-enabled', 'max-travel-minutes', 'max-transfers', 'max-walk-minutes', 'route-candidate-limit'].forEach((id) => $(id).addEventListener('change', () => invalidate('조건이 변경되었습니다. 추천을 다시 실행해 주세요.')));
+$('show-all').setAttribute('aria-pressed', 'false');
+$('show-all').addEventListener('click', () => {
+  if (busy) return;
+  if (showingAllCells) {
+    clearLayers();
+    displayedCells = [];
+    status('구역·시세 전체 보기를 껐습니다.');
+  } else recommend(false);
+});
+['deal-type','price-budget','housing-type', 'deposit', 'rent', 'budget-enabled', 'max-travel-minutes', 'max-transfers', 'max-walk-minutes', 'route-candidate-limit'].forEach((id) => $(id).addEventListener('change', () => invalidate('조건이 변경되었습니다. 추천을 다시 실행해 주세요.')));
 $('travel-mode').addEventListener('change', () => {
   $('max-travel-minutes').value = $('travel-mode').value === 'walk' ? '45' : '60';
   $('bus-limits').hidden = $('travel-mode').value !== 'bus';
@@ -558,3 +571,50 @@ $('travel-mode').addEventListener('change', () => {
 document.querySelectorAll('input[name="facility"]').forEach((input) => input.addEventListener('change', () => invalidate('시설 조건이 변경되었습니다. 추천을 다시 실행해 주세요.')));
 
 startMap();
+
+function updateBudgetInputs() {
+  const monthly=$('deal-type').value==='월세';
+  $('monthly-budget-row').hidden=!monthly;$('price-budget-row').hidden=monthly;
+  $('price-budget-label').textContent=$('deal-type').value==='매매'?'최대 매매가 (만원)':'최대 전세보증금 (만원)';
+  $('budget-guide').textContent=monthly?'월세는 보증금과 월세가 모두 예산 이내인 60㎡ 이하 거래가 있으면 예산 점수 100점입니다.':'선택 유형의 60㎡ 이하 평균 실거래가를 예산과 비교합니다. 예산 이하 100점, 5% 초과 50점, 10% 이상 초과 0점. 후보는 제외하지 않으며 예산 점수 가중치는 10%입니다.';
+}
+$('deal-type').addEventListener('change',updateBudgetInputs);updateBudgetInputs();
+
+// 금액 입력은 만원 단위이며, 쉼표는 표시할 때만 사용한다.
+function moneyValue(id) { return Number($(id).value.replaceAll(',', '')); }
+function koreanMoney(value) {
+  if (!Number.isFinite(value) || value < 0) return '';
+  let won = Math.round(value * 10000);
+  if (!won) return '0원';
+  const small = n => {
+    const thousands=Math.floor(n/1000), hundreds=Math.floor(n%1000/100), rest=n%100;
+    return (thousands?thousands+'천':'')+(hundreds?hundreds+'백':'')+(rest?String(rest):'');
+  };
+  const parts=[];
+  for (const [unit, size] of [['조',1e12],['억',1e8],['만',1e4],['',1]]) {
+    const n=Math.floor(won/size);won%=size;
+    if(n)parts.push(small(n)+unit);
+  }
+  return parts.join(' ')+' 원';
+}
+function formatMoneyInput(input) {
+  const raw=input.value.replaceAll(',', '');
+  const valid=/^\d+(?:\.\d{0,4})?$/.test(raw)&&Number(raw)<=1e10;
+  input.setCustomValidity(valid?'':'0 이상의 금액을 만원 단위로 입력해 주세요. 소수점은 네 자리까지 가능합니다.');
+  const hint=$(input.id+'-amount');
+  if(!valid){hint.textContent=raw?'금액을 확인해 주세요.':'';return;}
+  const caret=input.selectionStart;
+  const before=caret==null?null:input.value.slice(0,caret).replaceAll(',','').length;
+  const [whole,decimal]=raw.split('.');
+  input.value=whole.replace(/^0+(?=\d)/,'').replace(/\B(?=(\d{3})+(?!\d))/g,',')+(decimal===undefined?'':'.'+decimal);
+  if(document.activeElement===input&&before!==null){
+    let count=0,pos=0;
+    while(pos<input.value.length&&count<before){if(input.value[pos]!==',')count++;pos++;}
+    input.setSelectionRange(pos,pos);
+  }
+  hint.textContent=koreanMoney(Number(raw));
+}
+['price-budget','deposit','rent'].forEach(id=>{
+  const input=$(id);formatMoneyInput(input);
+  input.addEventListener('input',()=>formatMoneyInput(input));
+});
