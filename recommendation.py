@@ -159,7 +159,9 @@ def route(start, end, mode, limits, api):
     candidates = []
     errors = []
     modes = [('bus', limits)]
-    if limits['maxWalkSeconds'] > 0:
+    # 빠른 보행 기준 2m/s에서도 허용시간을 넘는 직선거리는 도보 조회를 생략한다.
+    walk_limit = min(limits['maxSeconds'], limits['maxWalkSeconds'])
+    if walk_limit > 0 and distance(start, end) <= walk_limit * 2:
         walking_limits = dict(limits, maxSeconds=min(limits['maxSeconds'], limits['maxWalkSeconds']))
         modes.append(('walk', walking_limits))
     for travel_mode, travel_limits in modes:
@@ -213,14 +215,35 @@ def select_spread_candidates(candidates, limit):
     return selected
 
 
+def region_price_details(base, selected, deposit, rent, api):
+    """선택한 구역의 연결 법정동 가격만 계산한다."""
+    data = dataset()
+    codes = location_codes(api)
+    locations = {
+        codes[code.replace('4511', '5211', 1)]
+        for code in base['dongCounts'] if code.replace('4511', '5211', 1) in codes
+    }
+    trades = []
+    for building in data['buildings']:
+        if building['location'] in locations and selected in ('all', building['kind']):
+            trades.extend(dict(trade, kind=building['kind']) for trade in building['trades'])
+    if selected in ('all', '단독다가구'):
+        for location, rows in data['neighborhoods'].items():
+            if location in locations:
+                trades.extend(dict(trade, kind='단독다가구') for trade in rows)
+    _, _, affordable = summaries(trades, deposit, rent)
+    return {'priceTable':price_table(trades), 'tradePeriod':data.get('period'), 'affordable':affordable}
+
+
 def recommend(payload, gis, api):
     o = options(payload)
+    compact = payload.get('compact',False)
     data = dataset()
     codes = location_codes(api)
     trades_by_location = defaultdict(list)
     for b in data['buildings']:
-        if o['selected'] in ('all',b['kind']): trades_by_location[b['location']].extend(dict(t,kind=b['kind']) for t in b['trades'])
-    if o['selected'] in ('all','단독다가구'):
+        if (not compact or o['budget']) and o['selected'] in ('all',b['kind']): trades_by_location[b['location']].extend(dict(t,kind=b['kind']) for t in b['trades'])
+    if (not compact or o['budget']) and o['selected'] in ('all','단독다가구'):
         for location, ts in data['neighborhoods'].items(): trades_by_location[location].extend(dict(t,kind='단독다가구') for t in ts)
     cells=[]; excluded=0; price_cache={}
     for base in gis['cells']:
@@ -233,7 +256,12 @@ def recommend(payload, gis, api):
         location_key=tuple(locations)
         if location_key not in price_cache:
             trades = [t for loc in locations for t in trades_by_location[loc]]
-            price_cache[location_key] = (*summaries(trades, o['deposit'], o['rent']), price_table(trades))
+            if compact:
+                affordable = sum(trade['deal']=='월세' and trade['area']<=60 and
+                                 trade['price']<=o['deposit'] and trade['rent']<=o['rent'] for trade in trades)
+                price_cache[location_key] = ('',[],affordable,[])
+            else:
+                price_cache[location_key] = (*summaries(trades, o['deposit'], o['rent']), price_table(trades))
         price, groups, affordable, table = price_cache[location_key]
         ds=[distance(base['center'],d) for d in o['destinations']]
         cells.append({'key':base['key'],'x':base.get('x'),'y':base.get('y'),'geometry':base.get('geometry'),'center':base['center'],'useCounts':base['useCounts'],'buildings':buildings,'anchor':{'dong':'·'.join(loc.split()[-1] for loc in locations) or '주거','name':'GIS 주거구역'},'kind':'아파트 거래 구역' if all(b['kind']=='아파트' for b in buildings) else '일반·혼합 주택 거래 구역','gis':True,'price':price,'priceGroups':groups,'priceTable':table,'tradePeriod':data.get('period'),'affordable':affordable,'mode':o['mode'],'facilities':[],'routes':[],'meanDistance':sum(ds)/len(ds) if ds else 0})
