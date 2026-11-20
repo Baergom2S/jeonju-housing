@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 from flask import Flask, request, jsonify, send_file
 from gis_buildings import get_cells
-from recommendation import recommend, route, options, point
+from recommendation import recommend, route, options, point, region_price_details
 
 ROOT = Path(__file__).resolve().parent
 TARGETS = {
@@ -154,17 +154,54 @@ def region_buildings(region_key):
 @app.post('/api/recommend')
 def recommendation():
     payload = request.get_json()
-    try: options(payload)
+    try:
+        options(payload)
+        if not isinstance(payload.get('compact',False), bool): raise ValueError()
     except (ValueError,TypeError,KeyError,OverflowError): return jsonify(message='입력 조건을 확인해 주세요.'),400
     if not JOBS.acquire(blocking=False): return jsonify(message='서버가 계산 중입니다. 잠시 후 다시 시도해 주세요.'),429
     try:
         values=settings()
         gis=get_cells(values.get('VWORLD_API_KEY',''),values.get('VWORLD_DOMAIN','http://127.0.0.1:5501'))
-        return jsonify(recommend(payload,gis,api))
+        result = recommend(payload,gis,api)
+        if payload.get('compact',False):
+            outlines = residential_outlines()
+            fields = ('key','center','anchor','mode','facilities','routes','score','rank','x','y')
+            result = dict(result,cells=[dict(
+                {name:cell[name] for name in fields if name in cell},
+                geometry=outlines.get(cell['key'],cell.get('geometry')),
+                deferredDetails=True
+            ) for cell in result['cells']])
+        return jsonify(result)
     except Exception:
         app.logger.error('Recommendation failed; private error details withheld')
         return jsonify(message='추천 데이터를 조회하지 못했습니다. API 설정과 서버 데이터를 확인해 주세요.'),502
     finally: JOBS.release()
+
+
+@lru_cache(maxsize=1)
+def residential_outlines():
+    return json.loads((ROOT / 'data/residential-outlines.json').read_text(encoding='utf-8'))
+
+
+@lru_cache(maxsize=1)
+def residential_region_index():
+    return {cell['key']:cell for cell in get_cells('')['cells']}
+
+
+@app.get('/api/region/<region_key>/details')
+def region_details(region_key):
+    base = residential_region_index().get(region_key)
+    if base is None:
+        return missing(None)
+    try:
+        selected = options({'region':base['center'], 'evaluate':False,
+                            'housingType':request.args.get('housingType','all'),
+                            'deposit':request.args.get('deposit',5000),
+                            'rent':request.args.get('rent',60)})
+        result = region_price_details(base,selected['selected'],selected['deposit'],selected['rent'],api)
+        return jsonify(dict(result,geometry=base['geometry']))
+    except (ValueError,TypeError,KeyError,OverflowError):
+        return jsonify(message='시세 조회 조건을 확인해 주세요.'),400
 
 
 @app.post('/api/route')

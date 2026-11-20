@@ -19,10 +19,50 @@ function updateRegionStyles() {
   const zoomedOut = map && map.getLevel() >= 6;
   polygonGroups.forEach((layers, index) => layers.forEach(shape => {
     const selected = index === selectedCellIndex;
-    shape.setOptions({fillOpacity:selected ? .35 : .16,strokeWeight:selected ? 2 : 1,
-      strokeColor:selected ? '#14745c' : '#7ba999',strokeOpacity:selected ? .95 : zoomedOut ? 0 : .4});
+    const detailed = selected && preciseRegionLayers.length > 0;
+    shape.setOptions({fillOpacity:detailed ? 0 : selected ? .35 : .16,strokeWeight:selected ? 2 : 1,
+      strokeColor:selected ? '#14745c' : '#7ba999',strokeOpacity:detailed ? 0 : selected ? .95 : zoomedOut ? 0 : .4});
   }));
 }
+let preciseRegionLayers = [];
+let preciseRequest = 0;
+const detailCache = new Map();
+
+function clearPreciseRegion() {
+  preciseRequest++;
+  preciseRegionLayers.forEach(layer => layer.setMap(null));
+  preciseRegionLayers = [];
+}
+
+function getCellDetails(cell) {
+  const context = cell.detailContext || {};
+  const params = new URLSearchParams(context);
+  const key = `${cell.key}?${params}`;
+  if (!detailCache.has(key)) {
+    const pending = fetch(`/api/region/${encodeURIComponent(cell.key)}/details?${params}`)
+      .then(async response => {
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.message || '구역 상세 조회 실패');
+        return result;
+      }).catch(error => { detailCache.delete(key); throw error; });
+    detailCache.set(key, pending);
+  }
+  return detailCache.get(key);
+}
+
+function showPreciseRegion(cell) {
+  if (!map || !cell.deferredDetails) return;
+  const request = preciseRequest;
+  getCellDetails(cell).then(result => {
+    if (request !== preciseRequest || !result.geometry) return;
+    geometryPaths(result.geometry).forEach(path => {
+      preciseRegionLayers.push(new kakao.maps.Polygon({map,path,strokeWeight:2,
+        strokeColor:'#14745c',strokeOpacity:.95,fillColor:'#8ac8af',fillOpacity:.35,zIndex:1}));
+    });
+    updateRegionStyles();
+  }).catch(error => { if (request === preciseRequest) status(error.message); });
+}
+
 let buildingLayers = [];
 let buildingRequest = 0;
 let activeBuildingToggle;
@@ -89,6 +129,7 @@ function element(tag, text) {
 function clearLayers() {
   clearRoute();
   clearBuildingLayers();
+  clearPreciseRegion();
   polygonGroups = [];
   selectedCellIndex = -1;
   [...polygons, ...markers, ...labels].forEach((layer) => layer.setMap(null));
@@ -301,7 +342,7 @@ async function recommend(evaluate = true) {
     status('서버에서 추천과 시세를 계산하고 있습니다. 후보와 목적지가 많으면 시간이 걸릴 수 있습니다.');
     const response = await fetch('/api/recommend', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ evaluate, region, destinations, mode: $('travel-mode').value,
+      body: JSON.stringify({ evaluate, compact:true, region, destinations, mode: $('travel-mode').value,
         housingType: $('housing-type').value,
         limit: Number($('route-candidate-limit').value),
         deposit: Number($('deposit').value), rent: Number($('rent').value), budget: $('budget-enabled').checked,
@@ -311,7 +352,9 @@ async function recommend(evaluate = true) {
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.message || '추천 서버 오류');
-    displayedCells = result.cells;
+    const detailContext = {housingType:$('housing-type').value,
+      deposit:$('deposit').value,rent:$('rent').value};
+    displayedCells = result.cells.map(cell => ({...cell,detailContext}));
     if (displayedCells.length) renderCells(displayedCells);
     status(result.message);
   } catch (error) { status(error.message); }
@@ -342,7 +385,7 @@ function renderCells(cells) {
     const label = element('button', cell.rank ? String(cell.rank) : '·');
     label.className = 'map-label'; label.type = 'button';
     label.setAttribute('aria-label', `${cell.anchor.dong} 시세 보기`);
-    if (map) labels.push(new kakao.maps.CustomOverlay({ map, position: position(cell.center), content: label }));
+    if (map && cell.rank) labels.push(new kakao.maps.CustomOverlay({ map, position: position(cell.center), content: label }));
     const card = element('article');
     const select = element('button', `${cell.rank ? `${cell.rank}위 · ` : ''}${cell.anchor.dong}${cell.rank ? ` (${cell.score.toFixed(0)}점)` : ''}`);
     select.className = 'result-select';
@@ -358,10 +401,28 @@ function renderCells(cells) {
     const panel = element('div');
     const routeActions = element('div');
     const tabButtons = new Map();
+    let panelRequest = 0;
     function openTab(name) {
+      const request = ++panelRequest;
       panel.replaceChildren();
       for (const [key, button] of tabButtons) button.setAttribute('aria-pressed', String(key === name));
-      if (name === '시세') priceDetails(cell, panel);
+      if (name === '시세') {
+        if (!cell.deferredDetails) {
+          priceDetails(cell, panel);
+        } else {
+          panel.append(element('p', '시세를 불러오고 있습니다.'));
+          getCellDetails(cell).then(result => {
+            if (request !== panelRequest || details.hidden || !panel.isConnected) return;
+            panel.replaceChildren();
+            priceDetails({...cell,...result}, panel);
+          }).catch(error => {
+            if (request !== panelRequest || details.hidden || !panel.isConnected) return;
+            const retry = element('button', '다시 불러오기'); retry.type = 'button';
+            retry.onclick = () => openTab(name);
+            panel.replaceChildren(element('p', error.message), retry);
+          });
+        }
+      }
       if (name === '주변 시설') {
         if (!cell.facilities.length) panel.append(element('p', '선택한 주변 시설이 없습니다.'));
         for (const facility of cell.facilities) panel.append(element('p', facility.place
@@ -392,10 +453,12 @@ function renderCells(cells) {
         node.querySelector('.result-select').setAttribute('aria-expanded', String(i === index));
       });
       clearBuildingLayers();
+      clearPreciseRegion();
       buildingMessage.textContent = '';
       openTab(tab);
       selectedCellIndex = index;
       updateRegionStyles();
+      showPreciseRegion(cell);
       markers.forEach(marker => marker.setMap(null));
       markers = map ? cell.facilities.filter(facility => facility.place).map(facility =>
         new kakao.maps.Marker({ map, position: position(facility.place), title: facility.place.name })) : [];
