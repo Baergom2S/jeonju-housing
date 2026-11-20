@@ -127,6 +127,4 @@ if __name__ == '__main__':
         temporary = path.with_suffix('.tmp')
         temporary.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
         temporary.replace(path)
-    from prepare_outlines import prepare
-    prepare()
     print(f'DONE: {len(buildings)} homes, {len(cells)} regions, {len(blocks)} blocks', flush=True)
