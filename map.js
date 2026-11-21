@@ -61,7 +61,7 @@ function showPreciseRegion(cell) {
         strokeColor:'#075b40',strokeOpacity:1,fillColor:'#39966f',fillOpacity:.48,zIndex:1}));
     });
     updateRegionStyles();
-  }).catch(error => { if (request === preciseRequest) status(error.message); });
+  }).catch(error => { if (request === preciseRequest) status(error.message, true); });
 }
 
 let buildingLayers = [];
@@ -110,7 +110,8 @@ async function toggleBuildings(cell, input, message) {
 }
 
 
-function status(message) { $('status').textContent = message; }
+function status() {}
+
 function searchError(operation) {
   return new Error(`${operation}에 실패했습니다. 현재 접속 주소는 ${location.origin}입니다. 카카오디벨로퍼스에서 이 JavaScript 키의 SDK 도메인에 해당 주소가 등록되어 있는지, 카카오맵 사용 설정이 ON인지 확인해 주세요.`);
 }
@@ -140,11 +141,12 @@ function clearLayers() {
   [...polygons, ...markers, ...labels].forEach((layer) => layer.setMap(null));
   polygons = []; markers = []; labels = [];
   $('results').replaceChildren();
+  $('result-summary').textContent='';
 }
 function clearRoute() {
   routeLayers.forEach((layer) => layer.setMap(null));
   routeLayers = [];
-  $('route-details').replaceChildren(element('p', '추천 후보에서 목적지별 경로를 선택해 주세요.'));
+  document.querySelectorAll('.inline-route-details').forEach(node => node.replaceChildren());
 }
 function minutes(seconds) { return `${Math.ceil(seconds / 60)}분`; }
 function modeName(mode) { return { bus: '버스', walk: '도보', car: '자동차' }[mode]; }
@@ -160,12 +162,12 @@ function validRouteLimits() {
   return $('max-travel-minutes').checkValidity() &&
     ($('travel-mode').value !== 'bus' || $('max-walk-minutes').checkValidity());
 }
-function showRoute(cell, destinationIndex) {
+function showRoute(cell, destinationIndex, details, previewRoute = null, previewDestination = null) {
   clearRoute();
-  const route = cell.routes[destinationIndex];
+  const route = previewRoute || cell.routes[destinationIndex];
   const routeMode = route.mode || cell.mode;
-  const destination = destinations[destinationIndex];
-  const details = $('route-details');
+  const destination = previewDestination || destinations[destinationIndex];
+  $('facility-card').hidden = true;
   details.replaceChildren(element('p', `${cell.anchor.dong} 구역 중심 → ${destination.name}`));
   details.append(element('p', `${modeName(routeMode)} ${minutes(route.seconds)}`));
   if (routeMode === 'bus') {
@@ -272,7 +274,7 @@ async function searchDestination(event) {
       invalidate('목적지를 추가했습니다. 주거지역 추천을 실행해 주세요.');
       $('destination-query').value = '';
     });
-  } catch (error) { status(error.message); }
+  } catch (error) { status(error.message, true); }
 }
 function project(point) {
   return { x: (point.lng - ORIGIN.lng) * Math.PI / 180 * EARTH_RADIUS * Math.cos(ORIGIN.lat * Math.PI / 180), y: (point.lat - ORIGIN.lat) * Math.PI / 180 * EARTH_RADIUS };
@@ -366,8 +368,9 @@ async function recommend(evaluate = true) {
     showingAllCells = !evaluate && displayedCells.length > 0;
     $('show-all').textContent = showingAllCells ? '구역·시세 전체 보기 끄기' : '구역·시세 전체 보기';
     $('show-all').setAttribute('aria-pressed', String(showingAllCells));
-    status(result.message);
-  } catch (error) { status(error.message); }
+    $('result-summary').textContent=result.message;
+    status('');
+  } catch (error) { status(error.message, true); }
   finally { busy = false; setBusy(false); }
 }
 function renderCells(cells) {
@@ -410,6 +413,10 @@ function renderCells(cells) {
     tabs.className = 'detail-tabs';
     const panel = element('div');
     const routeActions = element('div');
+    const routeDetails = element('div');
+    routeDetails.className = 'inline-route-details';
+    routeDetails.setAttribute('aria-label', '경로 안내');
+    routeDetails.setAttribute('aria-live', 'polite');
     const tabButtons = new Map();
     let panelRequest = 0;
     function openTab(name) {
@@ -471,7 +478,7 @@ function renderCells(cells) {
       if (map) map.panTo(position(cell.center));
       card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     };
-    if (!destinations.length) routeActions.append(element('p', '경로를 보려면 목적지를 추가하세요.'));
+    if (!destinations.length) routeActions.append(element('p', '아래에서 장소를 검색해 이 구역에서 가는 경로를 확인하세요.'));
     destinations.forEach((destination, destinationIndex) => {
       const button = element('button', `${destination.name} 경로 보기`);
       button.type = 'button';
@@ -492,12 +499,59 @@ function renderCells(cells) {
             return;
           }
           cell.routes[destinationIndex] = route;
-          showRoute(cell, destinationIndex);
-        } catch (error) { status(error.message); }
+          showRoute(cell, destinationIndex, routeDetails);
+        } catch (error) { status(error.message, true); }
         finally { busy = false; setBusy(false); }
       };
       routeActions.append(button);
     });
+    const routeSearch = element('form');
+    const routeQuery = element('input');
+    routeQuery.type = 'text'; routeQuery.maxLength = 100;
+    routeQuery.placeholder = '다른 장소까지 경로 확인';
+    routeQuery.setAttribute('aria-label', '경로 확인할 장소');
+    const previewMode = element('select');
+    previewMode.setAttribute('aria-label', '확인용 이동수단');
+    [['bus','대중교통·도보'],['walk','도보'],['car','자동차']].forEach(([v,n])=>previewMode.add(new Option(n,v)));
+    previewMode.value = cell.mode || $('travel-mode').value;
+    const searchButton = element('button','장소 찾기'); searchButton.type = 'submit';
+    const searchResults = element('div');
+    const searchNote = element('p','선택한 구역에서 출발합니다. 추천 조건·점수·순위에는 반영하지 않으며, 위 이동시간·환승·도보 제한으로 확인합니다.');
+    searchNote.className = 'note';
+    routeSearch.append(element('h3','다른 장소까지 가볼까요?'),routeQuery,previewMode,searchButton,searchNote);
+    let lookupRequest = 0;
+    routeSearch.onsubmit = async event => {
+      event.preventDefault();
+      if (busy) return;
+      const query = routeQuery.value.trim(); if (!query) return;
+      const request = ++lookupRequest;
+      searchButton.disabled = true;
+      searchResults.replaceChildren(element('p','장소 검색 중…'));
+      try {
+        const docs = await localSearch('keyword',{query,x:cell.center.lng,y:cell.center.lat,size:5});
+        if (request !== lookupRequest || !searchResults.isConnected || details.hidden) return;
+        showOptions(searchResults,docs.map(p=>({id:p.id,name:p.place_name,address:p.road_address_name||p.address_name,lat:Number(p.y),lng:Number(p.x)})),async destination=>{
+          if (busy) return;
+          const tabRequest = panelRequest;
+          const mode = previewMode.value;
+          const limits = {maxSeconds:Number($('max-travel-minutes').value)*60};
+          if (mode === 'bus') Object.assign(limits,{maxTransfers:Number($('max-transfers').value),maxWalkSeconds:Number($('max-walk-minutes').value)*60});
+          if (!Number.isFinite(limits.maxSeconds) || limits.maxSeconds<=0) { status('이동시간을 확인해 주세요.'); return; }
+          busy=true;setBusy(true);searchButton.disabled=true;
+          clearRoute();routeDetails.replaceChildren(element('p',destination.name+'까지 경로를 조회하고 있습니다.'));
+          try {
+            const route=await HousingRoutes.getRoute(cell.center,destination,mode,null,limits);
+            if(tabRequest!==panelRequest || details.hidden || !routeDetails.isConnected) return;
+            if(!route){routeDetails.replaceChildren(element('p','현재 이동 조건에 맞는 경로가 없습니다. 추천 후보와 순위는 그대로 유지합니다.'));return;}
+            showRoute(cell,0,routeDetails,route,destination);
+          } catch(error) {
+            if(tabRequest===panelRequest && !details.hidden)routeDetails.replaceChildren(element('p',error.message));
+          } finally {busy=false;setBusy(false);searchButton.disabled=false;}
+        });
+      } catch(error) { if(request===lookupRequest&&searchResults.isConnected)searchResults.replaceChildren(element('p',error.message)); }
+      finally { if(request===lookupRequest) searchButton.disabled=false; }
+    };
+    routeActions.append(routeSearch,searchResults,routeDetails);
     select.setAttribute('aria-expanded', 'false');
     select.onclick = () => choose(); label.onclick = () => choose();
     group.forEach(polygon => kakao.maps.event.addListener(polygon, 'click', () => choose()));
@@ -618,3 +672,5 @@ function formatMoneyInput(input) {
   const input=$(id);formatMoneyInput(input);
   input.addEventListener('input',()=>formatMoneyInput(input));
 });
+
+
