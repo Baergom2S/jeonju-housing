@@ -18,6 +18,7 @@ function addFacilityCondition() {
   invalidate('시설 조건을 추가했습니다. 추천을 다시 실행해 주세요.');
 }
 function renderFacilityConditions() {
+  updateConditionBadges();
   $('facility-queries').replaceChildren();
   facilityQueries.forEach((q,i)=>{
     const b=element('button',q+' ×'); b.type='button'; b.setAttribute('aria-label',q+' 조건 삭제');
@@ -56,7 +57,7 @@ async function loadFacilityGroup(cell,g,container,epoch) {
     if(!facilityCache.has(cacheKey)) facilityCache.set(cacheKey,localSearch(g.key.startsWith('query:')?'keyword':'category',params).catch(e=>{facilityCache.delete(cacheKey);throw e;}));
     const docs=await facilityCache.get(cacheKey);
     if(epoch!==facilityEpoch||activeFacilityCell!==cell||!container.isConnected)return;
-    g.docs=docs;container.replaceChildren();
+    g.docs=docs;g.loaded=true;container.replaceChildren();
     if(!docs.length)container.append(element('p','검색 결과 없음'));
     docs.forEach(p=>{const b=element('button',p.place_name+' · '+km(Number(p.distance)));b.type='button';b.className='facility-place';b.onclick=()=>{facilityDetail(p);map.panTo(position({lat:Number(p.y),lng:Number(p.x)}));};container.append(b);});
     drawFacilities();
@@ -70,19 +71,53 @@ function mountFacilityBrowser(cell,panel) {
   map.setLevel(4);map.panTo(position(cell.center));
   panel.append(element('p','기본 시설과 추천에 사용한 검색 조건입니다. 색·번호는 지도 마커와 같습니다. 종류별 가까운 5곳을 표시합니다. 기본 시설은 1.5km 이내, 검색어는 반경 제한 없이 조회합니다.'));
   const listing=element('div');panel.append(listing);
-  function addGroup(key,name) {
+  function addGroup(key,name,visible=true) {
     if(facilityGroups.some(g=>g.name===name))return;
     const i=facilityGroups.length;
     if(i>=12){status('이 화면에서는 시설 항목을 최대 12개 표시합니다.');return;}
-    const g={key,name,number:i+1,color:facilityColors[i],visible:true,docs:[]};facilityGroups.push(g);
+    const g={key,name,number:i+1,color:facilityColors[i],visible,docs:[],loaded:false};facilityGroups.push(g);
     const section=element('div');section.className='facility-group';
-    const label=element('label'),check=element('input'),dot=element('span');check.type='checkbox';check.checked=true;dot.className='facility-dot';dot.style.background=g.color;label.append(check,dot,`${g.number}. ${name}`);
-    const results=element('div');check.onchange=()=>{g.visible=check.checked;results.hidden=!g.visible;drawFacilities();};section.append(label,results);listing.append(section);loadFacilityGroup(cell,g,results,epoch);
+    const label=element('label'),check=element('input'),dot=element('span');check.type='checkbox';check.checked=g.visible;dot.className='facility-dot';dot.style.background=g.color;label.append(check,dot,`${g.number}. ${name}`);
+    const results=element('div');results.hidden=!g.visible;check.onchange=()=>{g.visible=check.checked;results.hidden=!g.visible;if(g.visible&&!g.loaded)loadFacilityGroup(cell,g,results,epoch);drawFacilities();};section.append(label,results);listing.append(section);if(g.visible)loadFacilityGroup(cell,g,results,epoch);
   }
-  basicFacilities.forEach(g=>addGroup(g.key,g.name));
+  const defaults=cell.facilityDefaults || (cell.facilities||[]).map(g=>g.code);
+  basicFacilities.forEach(g=>addGroup(g.key,g.name,defaults.includes(g.key)));
   (cell.facilities||[]).filter(g=>g.code.startsWith('query:')).forEach(g=>addGroup(g.code,g.name));
   // 전체 보기의 결과에는 점수 평가 정보가 없으므로 현재 입력한 조건을 이어 표시한다.
   facilityQueries.forEach(q=>addGroup('query:'+q,q));
   const form=element('form');form.className='facility-form';const input=element('input');input.type='text';input.maxLength=60;input.placeholder='다른 시설·장소 검색';input.setAttribute('aria-label','주변 시설 추가 검색');const submit=element('button','검색');submit.type='submit';form.append(input,submit);panel.append(element('p','아래 추가 검색은 주변 확인용이며 추천 점수와 순위는 바뀌지 않습니다.'),form);
   form.onsubmit=e=>{e.preventDefault();const q=input.value.trim();if(q){addGroup('query:'+q,q);input.value='';}};
 }
+
+function updateConditionBadges() {
+  $('facility-query-count').textContent = `${facilityQueries.length}/4`;
+  const setBadge=(id,text)=>{const badge=$(id);badge.textContent=text;badge.hidden=!text;};
+  const transfers=Number($('max-transfers').value),walk=Number($('max-walk-minutes').value);
+  setBadge('travel-condition-badge',!$('bus-limits').open&&$('travel-mode').value==='bus'&&Number.isFinite(transfers)&&Number.isFinite(walk)?`환승 ${transfers}회 이하 / 도보 ${walk}분`:'');
+  const selected=[...document.querySelectorAll('input[name="facility"]:checked')].map(input=>input.dataset.name);
+  setBadge('facility-condition-badge',[...new Set([...selected,...facilityQueries])].join(' / '));
+  const amount=id=>$(id).checkValidity()?moneyValue(id):null;
+  const deal=$('deal-type').value;
+  let label='';
+  if(deal==='월세') {
+    const deposit=amount('deposit'),rent=amount('rent');
+    if(deposit!==null&&rent!==null)label=`월세 ${deposit.toLocaleString('ko-KR')}/${rent.toLocaleString('ko-KR')}`;
+  } else {
+    const value=amount('price-budget');
+    if(value!==null){
+      const truncated=Math.floor(value/1000)*1000;
+      const text=truncated?koreanMoney(truncated).replace(/만 원$/,'').replace(/ 원$/,''):value===0?'0원':'1천만 미만';
+      label=deal+' '+text;
+    }
+  }
+  setBadge('budget-condition-badge',label);
+}
+['travel-condition-badge','facility-condition-badge','budget-condition-badge'].forEach(id=>{
+  const summary=$(id),section=summary.closest('details');
+  summary.className='condition-summary';
+  section.insertAdjacentElement('afterend',summary);
+});
+$('bus-limits').addEventListener('toggle',updateConditionBadges);
+$('controls').addEventListener('change',updateConditionBadges);
+$('controls').addEventListener('input',updateConditionBadges);
+updateConditionBadges();

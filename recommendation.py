@@ -197,6 +197,8 @@ def options(payload):
     mode = payload.get('mode','bus')
     selected = payload.get('housingType','all')
     if mode not in ('bus','walk','car') or selected not in ('all','아파트','연립다세대','오피스텔','단독다가구'): raise ValueError('선택 조건 오류')
+    dong=payload.get('neighborhood','')
+    if not isinstance(dong,str) or (dong and (len(dong)!=10 or not dong.isdigit() or not dong.startswith('5211'))): raise ValueError('법정동 선택을 확인해 주세요.')
     ds = payload.get('destinations',[])
     deal=payload.get('dealType','월세')
     if deal not in ('매매','전세','월세'): raise ValueError('거래 유형 오류')
@@ -207,7 +209,7 @@ def options(payload):
     if not isinstance(ds,list) or len(ds)>5 or not isinstance(cats,list) or len(cats)>4 or any(c not in CATEGORIES for c in cats): raise ValueError('목적지는 최대 5곳까지 선택할 수 있습니다.')
     evaluate = payload.get('evaluate',True)
     if not isinstance(evaluate,bool) or (evaluate and not ds): raise ValueError('주요 목적지를 추가해 주세요.')
-    return dict(deal=deal, amount=amount, region=point(payload['region']), destinations=[point(d) for d in ds], mode=mode, selected=selected, categories=list(dict.fromkeys(cats)), queries=list(dict.fromkeys(q.strip() for q in queries if q.strip() not in [CATEGORIES[c] for c in cats])), evaluate=evaluate,
+    return dict(neighborhood=dong,deal=deal, amount=amount, region=point(payload['region']), destinations=[point(d) for d in ds], mode=mode, selected=selected, categories=list(dict.fromkeys(cats)), queries=list(dict.fromkeys(q.strip() for q in queries if q.strip() not in [CATEGORIES[c] for c in cats])), evaluate=evaluate,
         radius=number(payload.get('radius',20),.1,20)*1000, minimum=number(payload.get('minimum',3),1,100), limit=int(number(payload.get('limit',12),1,50)), deposit=number(payload.get('deposit',5000),0,1e10), rent=number(payload.get('rent',60),0,1e8), budget=bool(payload.get('budget',False)),
         limits={'maxSeconds':number(payload.get('maxMinutes',60),1,240)*60,'maxTransfers':number(payload.get('maxTransfers',1),0,2),'maxWalkSeconds':number(payload.get('maxWalkMinutes',15),0,120)*60})
 
@@ -262,7 +264,12 @@ def recommend(payload, gis, api):
         for location, ts in data['neighborhoods'].items(): trades_by_location[location].extend(dict(t,kind='단독다가구') for t in ts)
     cells=[]; excluded=0; price_cache={}; budget_cache={}
     for base in gis['cells']:
-        if not base['residential'] or distance(base['center'],o['region'])>o['radius']: continue
+        if not base['residential']: continue
+        if o['neighborhood']:
+            counts=base.get('dongCounts',{})
+            main_dong=max(counts,key=lambda code:(counts[code],code)) if counts else ''
+            if main_dong.replace('4511','5211',1)!=o['neighborhood']: continue
+        elif distance(base['center'],o['region'])>o['radius']: continue
         buildings=[{'kind':kind(n),'stockCount':v} for n,v in base['useCounts'].items() if n in HOMES and o['selected'] in ('all',kind(n))]
         if not buildings: continue
         apt=base['useCounts'].get('아파트',0)

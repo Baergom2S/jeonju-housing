@@ -125,6 +125,12 @@ def script(): return send_file(ROOT / request.path.lstrip('/'), mimetype='text/j
 def health(): return jsonify(status='ok')
 
 
+@app.get('/api/neighborhoods')
+def neighborhoods():
+    rows=json.loads((ROOT / 'data/location-codes.json').read_text(encoding='utf-8-sig'))
+    return jsonify(neighborhoods=[{'code':code,'name':name} for code,name in sorted(rows.items(),key=lambda item:item[1]) if code.startswith('5211')])
+
+
 @app.get('/config')
 def config(): return jsonify(kakaoJavascriptKey=settings().get('KAKAO_JAVASCRIPT_KEY',''))
 

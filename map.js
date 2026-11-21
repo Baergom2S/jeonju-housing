@@ -352,7 +352,7 @@ async function recommend(evaluate = true) {
     const response = await fetch('/api/recommend', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ evaluate, compact:true, region, destinations, mode: $('travel-mode').value,
-        housingType: $('housing-type').value,
+        housingType: $('housing-type').value, neighborhood: $('neighborhood').value,
         limit: Number($('route-candidate-limit').value),
         dealType:$('deal-type').value, priceBudget:moneyValue('price-budget'), deposit: moneyValue('deposit'), rent: moneyValue('rent'), budget: $('budget-enabled').checked,
         maxMinutes: Number($('max-travel-minutes').value), maxTransfers: Number($('max-transfers').value),
@@ -363,7 +363,8 @@ async function recommend(evaluate = true) {
     if (!response.ok) throw new Error(result.message || '추천 서버 오류');
     const detailContext = {housingType:$('housing-type').value,
       deposit:moneyValue('deposit'),rent:moneyValue('rent'),dealType:$('deal-type').value,priceBudget:moneyValue('price-budget')};
-    displayedCells = result.cells.map(cell => ({...cell,detailContext}));
+    const facilityDefaults = [...document.querySelectorAll('input[name="facility"]:checked')].map(input=>input.value);
+    displayedCells = result.cells.map(cell => ({...cell,detailContext,facilityDefaults}));
     if (displayedCells.length) renderCells(displayedCells);
     showingAllCells = !evaluate && displayedCells.length > 0;
     $('show-all').textContent = showingAllCells ? '구역·시세 전체 보기 끄기' : '구역·시세 전체 보기';
@@ -674,3 +675,55 @@ function formatMoneyInput(input) {
 });
 
 
+
+let neighborhoodOptions=[];
+function closeNeighborhoodMenu(focus=false) {
+  $('neighborhood-menu').hidden=true;
+  $('neighborhood-toggle').setAttribute('aria-expanded','false');
+  if(focus)$('neighborhood-toggle').focus();
+}
+function filterNeighborhoods() {
+  const query=$('neighborhood-query').value.trim().replace(/\s/g,'');
+  const matches=neighborhoodOptions.filter(row=>row.name.replace(/\s/g,'').includes(query));
+  const list=$('neighborhood-options');list.replaceChildren();
+  [{code:'',label:'전체'},...matches].forEach(row=>{
+    const option=element('button',row.label);option.type='button';
+    option.setAttribute('role','option');option.setAttribute('aria-selected',String($('neighborhood').value===row.code));
+    option.onclick=()=>{
+      const changed=$('neighborhood').value!==row.code;
+      $('neighborhood').value=row.code;$('neighborhood-toggle').textContent=row.label+' ▾';
+      closeNeighborhoodMenu(true);
+      if(changed)invalidate('거주 희망 지역이 변경되었습니다.');
+    };
+    list.append(option);
+  });
+  $('neighborhood-search-note').textContent=query&&!matches.length?'일치하는 법정동이 없습니다.':'';
+}
+$('neighborhood-toggle').onclick=()=>{
+  if(!$('neighborhood-menu').hidden){closeNeighborhoodMenu();return;}
+  $('neighborhood-query').value='';filterNeighborhoods();
+  $('neighborhood-menu').hidden=false;$('neighborhood-toggle').setAttribute('aria-expanded','true');
+  $('neighborhood-query').focus();
+};
+$('neighborhood-query').addEventListener('input',filterNeighborhoods);
+$('neighborhood-picker').addEventListener('keydown',event=>{
+  if(event.key==='Escape'){event.preventDefault();closeNeighborhoodMenu(true);}
+  if(event.key==='ArrowDown'||event.key==='ArrowUp'){
+    event.preventDefault();
+    const buttons=[...$('neighborhood-options').querySelectorAll('button')];
+    const index=buttons.indexOf(document.activeElement);
+    const next=index<0?(event.key==='ArrowDown'?0:buttons.length-1):(index+(event.key==='ArrowDown'?1:-1)+buttons.length)%buttons.length;
+    buttons[next]?.focus();
+  }
+  if(event.key==='Enter'&&event.target===$('neighborhood-query')){event.preventDefault();$('neighborhood-options').querySelector('button')?.focus();}
+});
+document.addEventListener('click',event=>{if(!$('neighborhood-picker').contains(event.target))closeNeighborhoodMenu();});
+$('neighborhood-picker').addEventListener('focusout',event=>{if(!$('neighborhood-picker').contains(event.relatedTarget))closeNeighborhoodMenu();});
+(async()=>{
+  try{
+    const response=await fetch('/api/neighborhoods');if(!response.ok)throw new Error();
+    const data=await response.json();
+    neighborhoodOptions=data.neighborhoods.map(row=>({...row,label:row.name.replace('전북특별자치도 전주시 ','')}));
+    filterNeighborhoods();
+  }catch{$('neighborhood-search-note').textContent='목록을 불러오지 못했습니다. 새로고침해 주세요.';}
+})();
