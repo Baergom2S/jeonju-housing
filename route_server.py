@@ -226,6 +226,12 @@ def single_route():
     except Exception: return jsonify(message='경로를 조회하지 못했습니다. API 권한과 사용량을 확인해 주세요.'),502
 
 
+# 지역별 앱과 데이터를 분리해 URL로 선택한다. 기존 전주 API는 그대로 유지한다.
+from werkzeug.middleware.dispatcher import DispatcherMiddleware
+from gwangju.route_server import app as gwangju_app
+app.wsgi_app = DispatcherMiddleware(app.wsgi_app, {'/gwangju': gwangju_app})
+
+
 if __name__ == '__main__':
     port=int(os.environ.get('PORT','5501'))
     print(f'Open http://127.0.0.1:{port}',flush=True)
