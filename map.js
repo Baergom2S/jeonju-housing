@@ -15,8 +15,10 @@ let destinationRequest = 0;
 let displayedCells = [];
 let showingAllCells = false;
 let polygonGroups = [];
+let numberedRegionLabels = [];
 let selectedCellIndex = -1;
 function updateRegionStyles() {
+  numberedRegionLabels.forEach(({index,layer}) => layer.setMap(index === selectedCellIndex ? null : map));
   const zoomedOut = map && map.getLevel() >= 6;
   polygonGroups.forEach((layers, index) => layers.forEach(shape => {
     const selected = index === selectedCellIndex;
@@ -65,11 +67,13 @@ function showPreciseRegion(cell) {
 }
 
 let buildingLayers = [];
+let activeBuildingInfo;
 let buildingRequest = 0;
 let activeBuildingToggle;
 const buildingCache = new Map();
 
 function clearBuildingLayers() {
+  if(activeBuildingInfo){activeBuildingInfo.close();activeBuildingInfo=null;}
   buildingRequest++;
   buildingLayers.forEach(layer => layer.setMap(null));
   buildingLayers = [];
@@ -130,13 +134,14 @@ function element(tag, text) {
 }
 function clearLayers() {
   showingAllCells = false;
-  $('show-all').textContent = '구역·시세 전체 보기';
+  $('show-all').textContent = '구역·실거래 전체 보기';
   $('show-all').setAttribute('aria-pressed', 'false');
   clearFacilityView();
   clearRoute();
   clearBuildingLayers();
   clearPreciseRegion();
   polygonGroups = [];
+  numberedRegionLabels = [];
   selectedCellIndex = -1;
   [...polygons, ...markers, ...labels].forEach((layer) => layer.setMap(null));
   polygons = []; markers = []; labels = [];
@@ -291,9 +296,51 @@ const areaChoices = [
 const housingNames = { '아파트': '아파트', '연립다세대': '연립·다세대', '오피스텔': '오피스텔', '단독다가구': '단독·다가구' };
 let selectedArea = 'small';
 
+function buildingPriceSummary(trades = []) {
+  return ['매매','전세','월세'].flatMap(deal=>{
+    const rows=trades.filter(t=>t.deal===deal);if(!rows.length)return [];
+    return [{deal,count:rows.length,price:rows.reduce((sum,t)=>sum+Number(t.price),0)/rows.length,
+      rent:deal==='월세'?rows.reduce((sum,t)=>sum+Number(t.rent),0)/rows.length:null,
+      minArea:Math.min(...rows.map(t=>Number(t.area))),maxArea:Math.max(...rows.map(t=>Number(t.area)))}];
+  });
+}
+
+function roundedBuildingPrice(stat) {
+  const unit=stat.price>=10000?1000:100;
+  const price=Math.round(stat.price/unit)*unit;
+  const rent=stat.deal==='월세'?Math.round(stat.rent):null;
+  const approximate=Math.abs(price-stat.price)>.001 || (rent!==null && Math.abs(rent-stat.rent)>.001);
+  return (approximate?'약 ':'')+price.toLocaleString('ko-KR')+(rent!==null?' / '+rent.toLocaleString('ko-KR'):'');
+}
+
 function priceDetails(cell, container) {
+  if (cell.transactionBuildings) {
+    const money = n => Number(n).toLocaleString('ko-KR',{maximumFractionDigits:1});
+    container.append(element('p','건물별 평균 실거래가 · 금액 단위 만원'));
+    if(!cell.transactionBuildings.length)container.append(element('p','예산 조건에 맞는 건물 없음'));
+    for (const building of cell.transactionBuildings) {
+      const section=element('details');section.dataset.address=building.address;
+      section.open=cell.focusAddress===building.address || (!cell.focusAddress && building===cell.transactionBuildings[0]);
+      section.append(element('summary',(building.isSynthetic?'[가상 가격] ':'')+building.names.join(' / ')+' · '+building.address));
+      const trades=building.trades||[];
+      if(!trades.length)section.append(element('p','데이터 없음'));
+      else {
+        const table=element('table');table.className='price-table';const heading=table.createTHead().insertRow();
+        ['거래','평균 가격','면적 범위','자료'].forEach(v=>heading.append(element('th',v)));
+        const body=table.createTBody();for(const stat of buildingPriceSummary(trades)){
+          const row=body.insertRow();const price=roundedBuildingPrice(stat);
+          const area=stat.minArea===stat.maxArea?money(stat.minArea):money(stat.minArea)+'~'+money(stat.maxArea);
+          [stat.deal,price,building.isSynthetic?(stat.deal==='매매'?'건물 전체 참고':'소형 주택 참고'):area+'㎡',building.isSynthetic?'가상 예시':stat.count+'건'].forEach(v=>row.append(element('td',v)));
+        }
+        section.append(table);
+      }
+      container.append(section);
+      if(cell.focusAddress===building.address)requestAnimationFrame(()=>section.scrollIntoView({block:'nearest',behavior:'smooth'}));
+    }
+    return;
+  }
   const area = element('select');
-  area.setAttribute('aria-label', '시세 면적');
+  area.setAttribute('aria-label', '실거래 면적');
   areaChoices.forEach(([value, name]) => area.add(new Option(name, value)));
   area.value = selectedArea;
   const table = element('table');
@@ -348,13 +395,13 @@ async function recommend(evaluate = true) {
   if (!$('route-candidate-limit').checkValidity()) { status('경로 비교 후보 수를 올바르게 입력해 주세요.'); return; }
   busy = true; setBusy(true); clearLayers();
   try {
-    status('서버에서 추천과 시세를 계산하고 있습니다. 후보와 목적지가 많으면 시간이 걸릴 수 있습니다.');
+    status('서버에서 추천과 실거래를 계산하고 있습니다. 후보와 목적지가 많으면 시간이 걸릴 수 있습니다.');
     const response = await fetch('/api/recommend', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ evaluate, compact:true, region, destinations, mode: $('travel-mode').value,
         housingType: $('housing-type').value, neighborhood: $('neighborhood').value,
         limit: Number($('route-candidate-limit').value),
-        dealType:$('deal-type').value, priceBudget:moneyValue('price-budget'), deposit: moneyValue('deposit'), rent: moneyValue('rent'), budget: $('budget-enabled').checked,
+        dealType:$('deal-type').value, priceBudget:moneyValue('price-budget'), deposit: moneyValue('deposit'), rent: moneyValue('rent'), budget:false, budgetFilter: $('budget-enabled').checked,
         maxMinutes: Number($('max-travel-minutes').value), maxTransfers: Number($('max-transfers').value),
         maxWalkMinutes: Number($('max-walk-minutes').value),
         facilityQueries: [...facilityQueries], categories: [...document.querySelectorAll('input[name="facility"]:checked')].map(input => input.value) })
@@ -362,12 +409,12 @@ async function recommend(evaluate = true) {
     const result = await response.json();
     if (!response.ok) throw new Error(result.message || '추천 서버 오류');
     const detailContext = {housingType:$('housing-type').value,
-      deposit:moneyValue('deposit'),rent:moneyValue('rent'),dealType:$('deal-type').value,priceBudget:moneyValue('price-budget')};
+      deposit:moneyValue('deposit'),rent:moneyValue('rent'),dealType:$('deal-type').value,priceBudget:moneyValue('price-budget'),budgetFilter:$('budget-enabled').checked};
     const facilityDefaults = [...document.querySelectorAll('input[name="facility"]:checked')].map(input=>input.value);
     displayedCells = result.cells.map(cell => ({...cell,detailContext,facilityDefaults}));
     if (displayedCells.length) renderCells(displayedCells);
     showingAllCells = !evaluate && displayedCells.length > 0;
-    $('show-all').textContent = showingAllCells ? '구역·시세 전체 보기 끄기' : '구역·시세 전체 보기';
+    $('show-all').textContent = showingAllCells ? '구역·실거래 전체 보기 끄기' : '구역·실거래 전체 보기';
     $('show-all').setAttribute('aria-pressed', String(showingAllCells));
     $('result-summary').textContent=result.message;
     status('');
@@ -379,7 +426,7 @@ function renderCells(cells) {
   const cards = [];
   cells.forEach((cell, index) => {
     const group = [];
-    if (map) {
+    if (map && (cell.groupType !== 'apartment' || cell.geometry)) {
       let paths;
       if (cell.geometry) {
         paths = geometryPaths(cell.geometry);
@@ -395,13 +442,17 @@ function renderCells(cells) {
         path.forEach(ring => ring.forEach(point => bounds.extend(point)));
       });
     }
+    if(map && cell.groupType==='apartment')bounds.extend(position(cell.center));
     polygonGroups.push(group);
-    const label = element('button', cell.rank ? String(cell.rank) : '·');
+    const label = element('button', cell.groupType==='circle' ? String((cell.transactionBuildings||[]).length) : cell.rank ? String(cell.rank) : '·');
     label.className = 'map-label'; label.type = 'button';
-    label.setAttribute('aria-label', `${cell.anchor.dong} 시세 보기`);
-    if (map && cell.rank) labels.push(new kakao.maps.CustomOverlay({ map, position: position(cell.center), content: label }));
+    label.setAttribute('aria-label', `${cell.anchor.dong} 실거래 보기`);
+    if (map && (cell.rank || cell.groupType==='circle')) {
+      const layer = new kakao.maps.CustomOverlay({ map, position: position(cell.center), content: label });
+      labels.push(layer); numberedRegionLabels.push({index,layer});
+    }
     const card = element('article');
-    const select = element('button', `${cell.rank ? `${cell.rank}위 · ` : ''}${cell.anchor.dong}${cell.rank ? ` (${cell.score.toFixed(0)}점)` : ''}`);
+    const select = element('button', `${cell.rank ? `${cell.rank}위 · ` : ''}${cell.groupType==='apartment'?cell.anchor.name:cell.anchor.dong}${cell.rank ? ` (${cell.score.toFixed(0)}점)` : ''}`);
     select.className = 'result-select';
     select.type = 'button';
     card.append(select);
@@ -424,11 +475,11 @@ function renderCells(cells) {
       const request = ++panelRequest;
       panel.replaceChildren();
       for (const [key, button] of tabButtons) button.setAttribute('aria-pressed', String(key === name));
-      if (name === '시세') {
+      if (name === '실거래') {
         if (!cell.deferredDetails) {
           priceDetails(cell, panel);
         } else {
-          panel.append(element('p', '시세를 불러오고 있습니다.'));
+          panel.append(element('p', '실거래를 불러오고 있습니다.'));
           getCellDetails(cell).then(result => {
             if (request !== panelRequest || details.hidden || !panel.isConnected) return;
             panel.replaceChildren();
@@ -446,7 +497,7 @@ function renderCells(cells) {
       }
       if (name === '경로') panel.append(routeActions);
     }
-    for (const name of ['시세', '주변 시설', '경로']) {
+    for (const name of ['실거래', '주변 시설', '경로']) {
       const button = element('button', name);
       button.type = 'button';
       button.onclick = () => openTab(name);
@@ -459,8 +510,9 @@ function renderCells(cells) {
     buildingLabel.append(buildingToggle, ' 주거 건물 도형 표시');
     const buildingMessage = element('p'); buildingMessage.className = 'note';
     buildingToggle.onchange = () => toggleBuildings(cell, buildingToggle, buildingMessage);
-    details.append(buildingLabel, buildingMessage, tabs, panel); card.append(details);
-    const choose = (tab = '시세') => {
+    if(!cell.groupType)details.append(buildingLabel,buildingMessage);
+    details.append(tabs,panel);card.append(details);
+    const choose = (tab = '실거래') => {
       if (busy) return;
       cards.forEach((node, i) => {
         node.classList.toggle('selected', i === index);
@@ -470,13 +522,37 @@ function renderCells(cells) {
       clearBuildingLayers();
       clearPreciseRegion();
       buildingMessage.textContent = '';
+      if(map && cell.groupType==='circle')for(const building of cell.transactionBuildings||[]){
+        const dot=element('button');dot.type='button';dot.title=building.names.join(' / ')+' · '+building.address;
+        dot.setAttribute('aria-label',dot.title);
+        dot.style.cssText='width:15px;height:15px;padding:0;border:2px solid white;box-shadow:0 1px 5px #0006;cursor:pointer;background:'+(building.isSynthetic?'#df8a22':'#2168c5')+';border-radius:50%';
+        dot.onmousedown=()=>kakao.maps.event.preventMap();
+        dot.onclick=async event=>{
+          event.stopPropagation();kakao.maps.event.preventMap();cell.focusAddress=building.address;openTab('실거래');
+          try{
+            const result=await getCellDetails(cell);
+            if(details.hidden || cell.focusAddress!==building.address)return;
+            const target=result.transactionBuildings.find(b=>b.address===building.address);
+            if(!target)return;
+            const content=element('div');content.style.cssText='padding:12px;max-width:300px;font-size:12px;line-height:1.6';
+            content.append(element('strong',(target.isSynthetic?'[가상 가격] ':'')+target.names.join(' / ')),element('p',target.address));
+            const money=n=>Number(n).toLocaleString('ko-KR',{maximumFractionDigits:1});
+            for(const stat of buildingPriceSummary(target.trades))content.append(element('p',stat.deal+' '+(stat.count>1?'평균 ':'')+roundedBuildingPrice(stat)+'만원 · '+(target.isSynthetic?'가상 예시':stat.count+'건')));
+
+
+            if(activeBuildingInfo)activeBuildingInfo.close();
+            activeBuildingInfo=new kakao.maps.InfoWindow({content,removable:true,position:position(building.center),zIndex:20});activeBuildingInfo.open(map);
+          }catch(error){status(error.message,true);}
+        };
+        buildingLayers.push(new kakao.maps.CustomOverlay({map,position:position(building.center),content:dot,zIndex:8}));
+      }
       openTab(tab);
       selectedCellIndex = index;
       updateRegionStyles();
       showPreciseRegion(cell);
       if (activeFacilityCell !== cell) clearFacilityView();
       clearRoute();
-      if (map) map.panTo(position(cell.center));
+      if (map) { if(cell.groupType==='circle')map.setLevel(4); map.panTo(position(cell.center)); }
       card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     };
     if (!destinations.length) routeActions.append(element('p', '아래에서 장소를 검색해 이 구역에서 가는 경로를 확인하세요.'));
@@ -555,6 +631,13 @@ function renderCells(cells) {
     routeActions.append(routeSearch,searchResults,routeDetails);
     select.setAttribute('aria-expanded', 'false');
     select.onclick = () => choose(); label.onclick = () => choose();
+    if(map && !cell.groupType)for(const building of cell.transactionBuildings||[]){
+      if(building.hasOutline || (building.hasOutline===undefined && cell.apartmentOutline))continue;
+      const dot=element('button');dot.type='button';dot.setAttribute('aria-label',building.names.join(' / ')+' · '+building.address);
+      dot.style.cssText='width:13px;height:13px;padding:0;border:2px solid white;box-shadow:0 1px 4px #0005;cursor:pointer;background:'+(building.kinds.includes('아파트')?'#8b4cb5':'#2168c5')+';border-radius:'+'50%';
+      dot.onclick=()=>{cell.focusAddress=building.address;choose();};
+      markers.push(new kakao.maps.CustomOverlay({map,position:position(building.center),content:dot,zIndex:4}));
+    }
     group.forEach(polygon => kakao.maps.event.addListener(polygon, 'click', () => choose()));
     cards.push(card); $('results').append(card);
   });
@@ -614,7 +697,7 @@ $('show-all').addEventListener('click', () => {
   if (showingAllCells) {
     clearLayers();
     displayedCells = [];
-    status('구역·시세 전체 보기를 껐습니다.');
+    status('구역·실거래 전체 보기를 껐습니다.');
   } else recommend(false);
 });
 ['deal-type','price-budget','housing-type', 'deposit', 'rent', 'budget-enabled', 'max-travel-minutes', 'max-transfers', 'max-walk-minutes', 'route-candidate-limit'].forEach((id) => $(id).addEventListener('change', () => invalidate('조건이 변경되었습니다. 추천을 다시 실행해 주세요.')));
@@ -631,7 +714,7 @@ function updateBudgetInputs() {
   const monthly=$('deal-type').value==='월세';
   $('monthly-budget-row').hidden=!monthly;$('price-budget-row').hidden=monthly;
   $('price-budget-label').textContent=$('deal-type').value==='매매'?'최대 매매가 (만원)':'최대 전세보증금 (만원)';
-  $('budget-guide').textContent=monthly?'월세는 보증금과 월세가 모두 예산 이내인 60㎡ 이하 거래가 있으면 예산 점수 100점입니다.':'선택 유형의 60㎡ 이하 평균 실거래가를 예산과 비교합니다. 예산 이하 100점, 5% 초과 50점, 10% 이상 초과 0점. 후보는 제외하지 않으며 예산 점수 가중치는 10%입니다.';
+  $('budget-guide').textContent=monthly?'예산 필터를 켜면 건물별 평균 보증금과 평균 월세가 모두 예산 이내인 건물만 남깁니다. 조건에 맞는 건물이 없는 구역은 제외합니다. 필터를 끄면 가격으로 제외하지 않습니다.':'예산 필터를 켜면 선택한 거래 유형의 건물별 평균가격이 예산 이내인 건물만 남깁니다. 조건에 맞는 건물이 없는 구역은 제외합니다. 필터를 끄면 가격으로 제외하지 않습니다.';
 }
 $('deal-type').addEventListener('change',updateBudgetInputs);updateBudgetInputs();
 

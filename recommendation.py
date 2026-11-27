@@ -1,4 +1,4 @@
-"""Private recommendation and price aggregation. Never returns individual trades."""
+"""Recommendation and prices for selected transaction-address groups."""
 import json
 import math
 from collections import defaultdict
@@ -209,7 +209,7 @@ def options(payload):
     if not isinstance(ds,list) or len(ds)>5 or not isinstance(cats,list) or len(cats)>4 or any(c not in CATEGORIES for c in cats): raise ValueError('목적지는 최대 5곳까지 선택할 수 있습니다.')
     evaluate = payload.get('evaluate',True)
     if not isinstance(evaluate,bool) or (evaluate and not ds): raise ValueError('주요 목적지를 추가해 주세요.')
-    return dict(neighborhood=dong,deal=deal, amount=amount, region=point(payload['region']), destinations=[point(d) for d in ds], mode=mode, selected=selected, categories=list(dict.fromkeys(cats)), queries=list(dict.fromkeys(q.strip() for q in queries if q.strip() not in [CATEGORIES[c] for c in cats])), evaluate=evaluate,
+    return dict(budgetFilter=payload.get('budgetFilter',False) is True,neighborhood=dong,deal=deal, amount=amount, region=point(payload['region']), destinations=[point(d) for d in ds], mode=mode, selected=selected, categories=list(dict.fromkeys(cats)), queries=list(dict.fromkeys(q.strip() for q in queries if q.strip() not in [CATEGORIES[c] for c in cats])), evaluate=evaluate,
         radius=number(payload.get('radius',20),.1,20)*1000, minimum=number(payload.get('minimum',3),1,100), limit=int(number(payload.get('limit',12),1,50)), deposit=number(payload.get('deposit',5000),0,1e10), rent=number(payload.get('rent',60),0,1e8), budget=bool(payload.get('budget',False)),
         limits={'maxSeconds':number(payload.get('maxMinutes',60),1,240)*60,'maxTransfers':number(payload.get('maxTransfers',1),0,2),'maxWalkSeconds':number(payload.get('maxWalkMinutes',15),0,120)*60})
 
@@ -240,6 +240,9 @@ def region_price_details(base, selected, deposit, rent, api, deal='월세', amou
         codes[code.replace('4511', '5211', 1)]
         for code in base['dongCounts'] if code.replace('4511', '5211', 1) in codes
     }
+    if base.get('transactionAddresses'):
+        from transaction_regions import details
+        return details(base, selected)
     trades = []
     for building in data['buildings']:
         if building['location'] in locations and selected in ('all', building['kind']):
@@ -270,14 +273,22 @@ def recommend(payload, gis, api):
             main_dong=max(counts,key=lambda code:(counts[code],code)) if counts else ''
             if main_dong.replace('4511','5211',1)!=o['neighborhood']: continue
         elif distance(base['center'],o['region'])>o['radius']: continue
+        if o['budgetFilter'] and base.get('transactionAddresses'):
+            from transaction_regions import filter_base
+            base=filter_base(base,o['selected'],o['deal'],o['amount'],o['deposit'],o['rent'])
+            if base is None: excluded+=1;continue
         buildings=[{'kind':kind(n),'stockCount':v} for n,v in base['useCounts'].items() if n in HOMES and o['selected'] in ('all',kind(n))]
         if not buildings: continue
         apt=base['useCounts'].get('아파트',0)
-        if (not apt and (base['useCounts'].get('공장',0)>=base['residential'] or base['residential']/base['total']<.2)) or (not any(b['kind']=='아파트' for b in buildings) and sum(b['stockCount'] for b in buildings)<o['minimum']): excluded+=1;continue
+        if (not apt and (base['useCounts'].get('공장',0)>=base['residential'] or base['residential']/base['total']<.2)) or (not any(b['kind']=='아파트' for b in buildings) and not base.get('transactionAddresses') and sum(b['stockCount'] for b in buildings)<o['minimum']): excluded+=1;continue
         locations=sorted({codes[c.replace('4511','5211',1)] for c in base['dongCounts'] if c.replace('4511','5211',1) in codes})
-        location_key=tuple(locations)
+        location_key=tuple(base.get('transactionAddresses') or locations)
         if location_key not in price_cache:
-            trades = [t for loc in locations for t in trades_by_location[loc]]
+            if base.get('transactionAddresses'):
+                from transaction_regions import trades_for
+                trades = trades_for(base, o['selected'])
+            else:
+                trades = [t for loc in locations for t in trades_by_location[loc]]
             budget_cache[location_key]=budget_details(trades,o['deal'],o['amount'],o['deposit'],o['rent'])
             if compact:
                 affordable = sum(trade['deal']=='월세' and trade['area']<=60 and
@@ -287,9 +298,9 @@ def recommend(payload, gis, api):
                 price_cache[location_key] = (*summaries(trades, o['deposit'], o['rent']), price_table(trades))
         price, groups, affordable, table = price_cache[location_key]
         ds=[distance(base['center'],d) for d in o['destinations']]
-        cells.append({'key':base['key'],'x':base.get('x'),'y':base.get('y'),'geometry':base.get('geometry'),'center':base['center'],'useCounts':base['useCounts'],'buildings':buildings,'anchor':{'dong':'·'.join(loc.split()[-1] for loc in locations) or '주거','name':'GIS 주거구역'},'kind':'아파트 거래 구역' if all(b['kind']=='아파트' for b in buildings) else '일반·혼합 주택 거래 구역','gis':True,'budgetInfo':budget_cache[location_key],'price':price,'priceGroups':groups,'priceTable':table,'tradePeriod':data.get('period'),'affordable':affordable,'mode':o['mode'],'facilities':[],'routes':[],'meanDistance':sum(ds)/len(ds) if ds else 0})
+        cells.append({'key':base['key'],'x':base.get('x'),'y':base.get('y'),'geometry':base.get('geometry'),'center':base['center'],'useCounts':base['useCounts'],'buildings':buildings,'groupType':base.get('groupType'),'apartmentOutline':base.get('apartmentOutline',False),'radius':base.get('radius'),'transactionBuildings':[b for b in base.get('transactionBuildings',[]) if o['selected']=='all' or o['selected'] in b['kinds']],'anchor':{'dong':'·'.join(loc.split()[-1] for loc in locations) or '주거','name':base.get('complexName',base['transactionBuildings'][0]['names'][0]) if base.get('groupType')=='apartment' else '원형 거래 구역' if base.get('transactionAddresses') else 'GIS 주거구역'},'kind':'아파트 거래 구역' if all(b['kind']=='아파트' for b in buildings) else '일반·혼합 주택 거래 구역','gis':True,'budgetInfo':budget_cache[location_key],'price':price,'priceGroups':groups,'priceTable':table,'tradePeriod':data.get('period'),'affordable':affordable,'mode':o['mode'],'facilities':[],'routes':[],'meanDistance':sum(ds)/len(ds) if ds else 0})
     cells.sort(key=lambda c:c['meanDistance'])
-    if not o['evaluate']: return {'cells':cells,'excluded':excluded,'message':f'GIS 건물 기반 {len(cells)}개 주거구역 표시 · 가격은 법정동 단위 참고가격입니다.'}
+    if not o['evaluate']: return {'cells':cells,'excluded':excluded,'message':f'후보 {len(cells)}곳'}
     reachable=[]; error=''
     for cell in select_spread_candidates(cells, o['limit']):
         try:
@@ -313,4 +324,4 @@ def recommend(payload, gis, api):
             error='경로 또는 시설 API 조회에 실패해 확인된 결과만 표시합니다. 잠시 후 다시 시도해 주세요.';break
     reachable.sort(key=lambda c:-c['score'])
     for i,c in enumerate(reachable): c['rank']=i+1
-    return {'cells':reachable,'excluded':excluded,'message':error or f'이동조건을 통과한 {len(reachable)}곳 표시 · 소규모·비주거 우세 구역 {excluded}곳 제외'}
+    return {'cells':reachable,'excluded':excluded,'message':error or f'이동조건을 통과한 {len(reachable)}곳 표시 · 조건에 맞지 않는 구역 {excluded}곳 제외'}

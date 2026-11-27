@@ -82,6 +82,8 @@ def prepared_cells():
 
 
 def get_cells(key,domain='http://127.0.0.1:5500'):
+    transaction_path = ROOT / 'data/transaction-regions.json'
+    if transaction_path.exists(): return transaction_cells()
     with LOCK:
         prepared = ROOT / 'data/residential-regions.json'
         if prepared.exists():
@@ -96,3 +98,7 @@ def get_cells(key,domain='http://127.0.0.1:5500'):
         if not result['buildingCount']:raise ValueError('전주시 건물 데이터가 비어 있습니다.')
         temp=CACHE.with_suffix('.tmp');temp.write_text(json.dumps(result,ensure_ascii=False),encoding='utf-8');temp.replace(CACHE)
         return result
+
+@lru_cache(maxsize=1)
+def transaction_cells():
+    return json.loads((ROOT/'data/transaction-regions.json').read_text(encoding='utf-8'))

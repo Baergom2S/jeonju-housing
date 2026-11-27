@@ -122,7 +122,7 @@ def script(): return send_file(ROOT / request.path.lstrip('/'), mimetype='text/j
 
 
 @app.get('/health')
-def health(): return jsonify(status='ok')
+def health(): return jsonify(status='ok',version='3.2.5')
 
 
 @app.get('/api/neighborhoods')
@@ -172,10 +172,10 @@ def recommendation():
         result = recommend(payload,gis,api)
         if payload.get('compact',False):
             outlines = residential_outlines()
-            fields = ('key','center','anchor','mode','facilities','routes','score','rank','x','y','budgetInfo')
+            fields = ('key','center','anchor','mode','facilities','routes','score','rank','x','y','budgetInfo','groupType','radius','transactionBuildings','apartmentOutline')
             result = dict(result,cells=[dict(
                 {name:cell[name] for name in fields if name in cell},
-                geometry=outlines.get(cell['key'],cell.get('geometry')),
+                geometry=cell.get('geometry') if cell.get('groupType') else outlines.get(cell['key'],cell.get('geometry')),
                 deferredDetails=True
             ) for cell in result['cells']])
         return jsonify(result)
@@ -207,7 +207,11 @@ def region_details(region_key):
                             'rent':request.args.get('rent',60),
                             'dealType':request.args.get('dealType','월세'),
                             'priceBudget':request.args.get('priceBudget',30000)})
-        result = region_price_details(base,selected['selected'],selected['deposit'],selected['rent'],api,selected['deal'],selected['amount'])
+        if base.get('transactionAddresses') and request.args.get('budgetFilter') in ('true','1'):
+            from transaction_regions import budget_members, data as transaction_data
+            result=dict(transactionBuildings=budget_members(base,selected['selected'],selected['deal'],selected['amount'],selected['deposit'],selected['rent']),tradePeriod=transaction_data()['period'],priceTable=[])
+        else:
+            result = region_price_details(base,selected['selected'],selected['deposit'],selected['rent'],api,selected['deal'],selected['amount'])
         return jsonify(dict(result,geometry=base['geometry']))
     except (ValueError,TypeError,KeyError,OverflowError):
         return jsonify(message='시세 조회 조건을 확인해 주세요.'),400
@@ -226,7 +230,7 @@ def single_route():
     except Exception: return jsonify(message='경로를 조회하지 못했습니다. API 권한과 사용량을 확인해 주세요.'),502
 
 
-# 지역별 앱과 데이터를 분리해 URL로 선택한다. 기존 전주 API는 그대로 유지한다.
+# 광주 앱은 기존 데이터와 코드를 유지한다.
 from werkzeug.middleware.dispatcher import DispatcherMiddleware
 from gwangju.route_server import app as gwangju_app
 app.wsgi_app = DispatcherMiddleware(app.wsgi_app, {'/gwangju': gwangju_app})
