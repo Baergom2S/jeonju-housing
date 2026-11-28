@@ -70,7 +70,7 @@ class TransactionRegionTests(unittest.TestCase):
         self.assertTrue(all(c['rank'] and len(c['routes']) == 1 for c in cells))
 
     def test_public_page_has_no_header_and_private_files_remain_private(self):
-        with self.client.get('/') as response:
+        with self.client.get('/versions/3.2.5/') as response:
             html = response.get_data(as_text=True)
         self.assertNotIn('<header>', html)
         self.assertNotIn('거래 건물 기준 로컬', html)

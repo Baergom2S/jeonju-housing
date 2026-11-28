@@ -1,0 +1,61 @@
+{
+  "snapshots": [
+    {
+      "version": "0.0.0",
+      "ref": "699a25e",
+      "commit": "699a25eaa961430bd59cf3f2d41ae97e8155243b",
+      "package": "history.v0_0_0",
+      "path": "/versions/0.0.0/"
+    },
+    {
+      "version": "0.0.1",
+      "ref": "v0.0.1",
+      "commit": "66e91620b26fe575c16b49f5804d78f76f71186e",
+      "package": "history.v0_0_1",
+      "path": "/versions/0.0.1/"
+    },
+    {
+      "version": "1.0.1",
+      "ref": "v1.0.1",
+      "commit": "31ac15d627fb2dc79a30ab85bf098a8a8cd035c2",
+      "package": "history.v1_0_1",
+      "path": "/versions/1.0.1/"
+    },
+    {
+      "version": "1.1.1",
+      "ref": "v1.1.1",
+      "commit": "be3caffe7f70dfb28d55264df0c1100cd6243738",
+      "package": "history.v1_1_1",
+      "path": "/versions/1.1.1/"
+    },
+    {
+      "version": "2.1.5",
+      "ref": "v2.1.5",
+      "commit": "dd2f13c8763c50242e6a63439b27f4c5375cb00d",
+      "package": "history.v2_1_5",
+      "path": "/versions/2.1.5/"
+    }
+  ],
+  "dataHashes": {
+    "history/v0_0_0/data/gis-building-cells.json": "daf94ea5db19550123a80af2994c4618ada7fdb7295a0802d81b69a4bfdb8c2c",
+    "history/v0_0_0/data/housing-candidates.json": "3d1be1716ec9680f7a1b24214a45abcae2778ef73406feecdd8889fb3b6789a9",
+    "history/v0_0_0/data/location-codes.json": "579ef6a3da0e124c1a7dc754eef7778b430f77f71a8f399a6cf93719fa62eb8a",
+    "history/v0_0_1/data/gis-building-cells.json": "daf94ea5db19550123a80af2994c4618ada7fdb7295a0802d81b69a4bfdb8c2c",
+    "history/v0_0_1/data/housing-candidates.json": "3d1be1716ec9680f7a1b24214a45abcae2778ef73406feecdd8889fb3b6789a9",
+    "history/v0_0_1/data/location-codes.json": "579ef6a3da0e124c1a7dc754eef7778b430f77f71a8f399a6cf93719fa62eb8a",
+    "history/v1_0_1/data/gis-building-cells.json": "daf94ea5db19550123a80af2994c4618ada7fdb7295a0802d81b69a4bfdb8c2c",
+    "history/v1_0_1/data/housing-candidates.json": "3d1be1716ec9680f7a1b24214a45abcae2778ef73406feecdd8889fb3b6789a9",
+    "history/v1_0_1/data/location-codes.json": "579ef6a3da0e124c1a7dc754eef7778b430f77f71a8f399a6cf93719fa62eb8a",
+    "history/v1_1_1/data/gis-building-cells.json": "daf94ea5db19550123a80af2994c4618ada7fdb7295a0802d81b69a4bfdb8c2c",
+    "history/v1_1_1/data/housing-candidates.json": "3d1be1716ec9680f7a1b24214a45abcae2778ef73406feecdd8889fb3b6789a9",
+    "history/v1_1_1/data/location-codes.json": "579ef6a3da0e124c1a7dc754eef7778b430f77f71a8f399a6cf93719fa62eb8a",
+    "history/v1_1_1/data/residential-footprints.json": "8c72e1addbb8f415b5962d79ee0884c9eb56c1d220342a08d872c6c67f9a8f8d",
+    "history/v1_1_1/data/residential-regions.json": "bacf701ec30efc53eefd9d713554d9290332b7e46c182e1271a91fab62ecd693",
+    "history/v2_1_5/data/gis-building-cells.json": "daf94ea5db19550123a80af2994c4618ada7fdb7295a0802d81b69a4bfdb8c2c",
+    "history/v2_1_5/data/housing-candidates.json": "3d1be1716ec9680f7a1b24214a45abcae2778ef73406feecdd8889fb3b6789a9",
+    "history/v2_1_5/data/location-codes.json": "579ef6a3da0e124c1a7dc754eef7778b430f77f71a8f399a6cf93719fa62eb8a",
+    "history/v2_1_5/data/residential-footprints.json": "8c72e1addbb8f415b5962d79ee0884c9eb56c1d220342a08d872c6c67f9a8f8d",
+    "history/v2_1_5/data/residential-outlines.json": "4eb8404ba9e99b886991afb204d1a40a2297ea2849d47eb69a70b2f67d47bc07",
+    "history/v2_1_5/data/residential-regions.json": "bacf701ec30efc53eefd9d713554d9290332b7e46c182e1271a91fab62ecd693"
+  }
+}

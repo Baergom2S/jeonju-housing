@@ -230,10 +230,10 @@ def single_route():
     except Exception: return jsonify(message='경로를 조회하지 못했습니다. API 권한과 사용량을 확인해 주세요.'),502
 
 
-# 광주 앱은 기존 데이터와 코드를 유지한다.
-from werkzeug.middleware.dispatcher import DispatcherMiddleware
+# 과거 버전과 현재 앱을 발표용 URL 아래에서 각각 실행한다.
 from gwangju.route_server import app as gwangju_app
-app.wsgi_app = DispatcherMiddleware(app.wsgi_app, {'/gwangju': gwangju_app})
+from presentation import mount_presentations
+mount_presentations(app, gwangju_app)
 
 
 if __name__ == '__main__':

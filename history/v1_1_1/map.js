@@ -1,0 +1,497 @@
+let KAKAO_JAVASCRIPT_KEY = "";
+const $ = (id) => document.getElementById(id);
+const EARTH_RADIUS = 6371000;
+const ORIGIN = { lat: 35.8, lng: 127.1 };
+const CELL_SIZE = 500;
+const geocodeCache = new Map();
+const facilityCache = new Map();
+let map, places, geocoder;
+let region = { lat: 35.8242, lng: 127.148, name: '전주시' };
+let destinations = [];
+let polygons = [], markers = [], labels = [], destinationMarkers = [];
+let routeLayers = [];
+let busy = false;
+let destinationRequest = 0;
+let displayedCells = [];
+let polygonGroups = [];
+let selectedCellIndex = -1;
+function updateRegionStyles() {
+  const zoomedOut = map && map.getLevel() >= 6;
+  polygonGroups.forEach((layers, index) => layers.forEach(shape => {
+    const selected = index === selectedCellIndex;
+    shape.setOptions({fillOpacity:selected ? .35 : .16,strokeWeight:selected ? 2 : 1,
+      strokeColor:selected ? '#14745c' : '#7ba999',strokeOpacity:selected ? .95 : zoomedOut ? 0 : .4});
+  }));
+}
+let buildingLayers = [];
+let buildingRequest = 0;
+let activeBuildingToggle;
+const buildingCache = new Map();
+
+function clearBuildingLayers() {
+  buildingRequest++;
+  buildingLayers.forEach(layer => layer.setMap(null));
+  buildingLayers = [];
+  if (activeBuildingToggle) activeBuildingToggle.checked = false;
+  activeBuildingToggle = null;
+}
+
+function geometryPaths(geometry) {
+  const parts = geometry.type === 'Polygon' ? [geometry.coordinates] : geometry.coordinates;
+  return parts.map(rings => rings.map(ring => ring.map(([lng, lat]) => position({lat, lng}))));
+}
+
+async function toggleBuildings(cell, input, message) {
+  clearBuildingLayers();
+  if (!input.checked) { message.textContent = ''; return; }
+  activeBuildingToggle = input;
+  const request = buildingRequest;
+  input.disabled = true;
+  message.textContent = '건물 도형을 불러오고 있습니다.';
+  try {
+    let geometries = buildingCache.get(cell.key);
+    if (!geometries) {
+      const response = await fetch(`/api/region/${encodeURIComponent(cell.key)}/buildings`);
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || '건물 도형 조회 실패');
+      geometries = result.geometries;
+      buildingCache.set(cell.key, geometries);
+    }
+    if (request !== buildingRequest) return;
+    geometries.forEach(geometry => geometryPaths(geometry).forEach(path => {
+      buildingLayers.push(new kakao.maps.Polygon({map, path, strokeColor:'#315b4c',
+        strokeWeight:1,strokeOpacity:.7,fillColor:'#4c8b70',fillOpacity:.4,zIndex:2}));
+    }));
+    message.textContent = `주거 건물 ${geometries.length}동 · 현재 매물·공실 여부와는 별개입니다.`;
+  } catch (error) {
+    if (request === buildingRequest) { input.checked = false; message.textContent = error.message; }
+  } finally { input.disabled = false; }
+}
+
+
+function status(message) { $('status').textContent = message; }
+function searchError(operation) {
+  return new Error(`${operation}에 실패했습니다. 현재 접속 주소는 ${location.origin}입니다. 카카오디벨로퍼스에서 이 JavaScript 키의 SDK 도메인에 해당 주소가 등록되어 있는지, 카카오맵 사용 설정이 ON인지 확인해 주세요.`);
+}
+function distance(a, b) {
+  const rad = Math.PI / 180;
+  const dlat = (b.lat - a.lat) * rad, dlng = (b.lng - a.lng) * rad;
+  const value = Math.sin(dlat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dlng / 2) ** 2;
+  return 2 * EARTH_RADIUS * Math.asin(Math.sqrt(Math.min(1, value)));
+}
+function km(meters) { return meters < 1000 ? `${Math.round(meters)}m` : `${(meters / 1000).toFixed(1)}km`; }
+function position(point) { return new kakao.maps.LatLng(point.lat, point.lng); }
+function element(tag, text) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+function clearLayers() {
+  clearRoute();
+  clearBuildingLayers();
+  polygonGroups = [];
+  selectedCellIndex = -1;
+  [...polygons, ...markers, ...labels].forEach((layer) => layer.setMap(null));
+  polygons = []; markers = []; labels = [];
+  $('results').replaceChildren();
+}
+function clearRoute() {
+  routeLayers.forEach((layer) => layer.setMap(null));
+  routeLayers = [];
+  $('route-details').replaceChildren(element('p', '추천 후보에서 목적지별 경로를 선택해 주세요.'));
+}
+function minutes(seconds) { return `${Math.ceil(seconds / 60)}분`; }
+function modeName(mode) { return { bus: '버스', walk: '도보', car: '자동차' }[mode]; }
+function routeLimits() {
+  const limits = { maxSeconds: Number($('max-travel-minutes').value) * 60 };
+  if ($('travel-mode').value === 'bus') {
+    limits.maxTransfers = Number($('max-transfers').value);
+    limits.maxWalkSeconds = Number($('max-walk-minutes').value) * 60;
+  }
+  return limits;
+}
+function validRouteLimits() {
+  return $('max-travel-minutes').checkValidity() &&
+    ($('travel-mode').value !== 'bus' || $('max-walk-minutes').checkValidity());
+}
+function showRoute(cell, destinationIndex) {
+  clearRoute();
+  const route = cell.routes[destinationIndex];
+  const routeMode = route.mode || cell.mode;
+  const destination = destinations[destinationIndex];
+  const details = $('route-details');
+  details.replaceChildren(element('p', `${cell.anchor.dong} 구역 중심 → ${destination.name}`));
+  details.append(element('p', `${modeName(routeMode)} ${minutes(route.seconds)}`));
+  if (routeMode === 'bus') {
+    details.append(element('p', `환승 ${route.transfers}회 · 도보 ${minutes(route.walkSeconds)} 포함 · 지도에는 버스 구간만 표시합니다.`));
+  }
+  const bounds = new kakao.maps.LatLngBounds();
+  bounds.extend(position(cell.center));
+  bounds.extend(position(destination));
+  routeLayers.push(new kakao.maps.Marker({ map, position: position(cell.center), title: '주거구역 중심 출발' }));
+  let drawn = 0;
+  route.segments.forEach((segment) => {
+    if (routeMode === 'bus') {
+      details.append(element('p', `${segment.name} · ${segment.from} 승차 → ${segment.to} 하차`));
+      [segment.start, segment.end].forEach((point) => {
+        if (Number.isFinite(point?.lat) && Number.isFinite(point?.lng)) {
+          routeLayers.push(new kakao.maps.Marker({ map, position: position(point), title: segment.name }));
+        }
+      });
+    }
+    if (segment.points.length < 2) return;
+    drawn++;
+    const path = segment.points.map(position);
+    path.forEach((point) => bounds.extend(point));
+    routeLayers.push(new kakao.maps.Polyline({ map, path, strokeWeight: 5, strokeColor: segment.color, strokeOpacity: 0.9 }));
+  });
+  if (!drawn) details.append(element('p', '응답에 경로 도형이 없어 지도에 경로선을 표시할 수 없습니다.'));
+  map.setBounds(bounds);
+  status(`${destination.name}까지 ${modeName(routeMode)} 경로를 표시했습니다. 예상 소요시간 ${minutes(route.seconds)}입니다.`);
+}
+function invalidate(message) { clearLayers(); status(message); }
+function refreshDestinationMarkers() {
+  destinationMarkers.forEach((marker) => marker.setMap(null));
+  destinationMarkers = destinations.map((point) => new kakao.maps.Marker({ map, position: position(point), title: point.name }));
+  $('destinations').replaceChildren();
+  destinations.forEach((point, index) => {
+    const row = element('li', point.name + ' ');
+    const remove = element('button', '삭제');
+    remove.type = 'button';
+    remove.onclick = () => {
+      destinations.splice(index, 1);
+      refreshDestinationMarkers();
+      invalidate('목적지가 변경되었습니다. 추천을 다시 실행해 주세요.');
+    };
+    row.append(remove);
+    $('destinations').append(row);
+  });
+}
+function keywordSearch(query) {
+  return localSearch('keyword', { query, x: region.lng, y: region.lat, size: 10 });
+}
+async function localSearch(type, params) {
+
+  const url = new URL(`/local/${type}`, location.origin);
+  Object.entries(params).forEach(([name, value]) => url.searchParams.set(name, value));
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const response = await fetch(url.toString(), {
+      method: 'GET', signal: controller.signal
+    });
+    const data = await response.json();
+    if (!response.ok || !Array.isArray(data.documents)) {
+      const message = String(data.message || data.msg || data.errorType || '응답 형식 오류')
+        .split(KAKAO_JAVASCRIPT_KEY).join('[키 숨김]');
+      throw new Error(`카카오 검색 오류 (HTTP ${response.status}, 코드 ${data.code ?? '-'}): ${message}`);
+    }
+    return data.documents;
+  } catch (error) {
+    if (error.name === 'AbortError') throw new Error('카카오 검색 응답 시간이 초과되었습니다.');
+    if (error instanceof TypeError) throw new Error('카카오 REST 검색 API에 연결하지 못했습니다. 브라우저 Network의 실패 요청을 확인해 주세요.');
+    throw error;
+  } finally { clearTimeout(timer); }
+}
+async function addressSearch(address) {
+  if (geocodeCache.has(address)) return geocodeCache.get(address);
+  const items = await localSearch('address', { query: address });
+  const point = items.length ? { lat: Number(items[0].y), lng: Number(items[0].x) } : null;
+  geocodeCache.set(address, point);
+  return point;
+}
+function showOptions(container, items, choose) {
+  container.replaceChildren();
+  if (!items.length) container.append(element('p', '검색 결과가 없습니다. 검색어를 변경해 주세요.'));
+  items.forEach((item) => {
+    const button = element('button', `${item.name} — ${item.address || ''}`);
+    button.type = 'button'; button.className = 'search-option';
+    button.onclick = () => { choose(item); container.replaceChildren(); };
+    container.append(button);
+  });
+}
+async function searchDestination(event) {
+  event.preventDefault();
+  const request = ++destinationRequest;
+  const query = $('destination-query').value.trim();
+  if (!query) return;
+  try {
+    const items = await keywordSearch(query);
+    if (request !== destinationRequest) return;
+    showOptions($('destination-results'), items.map((item) => ({ id: item.id, name: item.place_name, address: item.road_address_name || item.address_name, lat: Number(item.y), lng: Number(item.x) })), (point) => {
+      if (destinations.some((destination) => destination.id === point.id)) return;
+      if (destinations.length >= 5) { status('주요 목적지는 최대 5곳까지 선택할 수 있습니다.'); return; }
+      destinations.push(point);
+      refreshDestinationMarkers();
+      invalidate('목적지를 추가했습니다. 주거지역 추천을 실행해 주세요.');
+      $('destination-query').value = '';
+    });
+  } catch (error) { status(error.message); }
+}
+function project(point) {
+  return { x: (point.lng - ORIGIN.lng) * Math.PI / 180 * EARTH_RADIUS * Math.cos(ORIGIN.lat * Math.PI / 180), y: (point.lat - ORIGIN.lat) * Math.PI / 180 * EARTH_RADIUS };
+}
+function unproject(x, y) {
+  return { lat: ORIGIN.lat + y / EARTH_RADIUS * 180 / Math.PI, lng: ORIGIN.lng + x / (EARTH_RADIUS * Math.cos(ORIGIN.lat * Math.PI / 180)) * 180 / Math.PI };
+}
+const areaChoices = [
+  ['small', '40㎡ 이하 (원룸 정도)'],
+  ['medium-small', '40㎡ 초과~60㎡ (투룸 정도)'],
+  ['medium', '60㎡ 초과~85㎡ (가족용 정도)'],
+  ['large', '85㎡ 초과 (넓은 가족용 정도)']
+];
+const housingNames = { '아파트': '아파트', '연립다세대': '연립·다세대', '오피스텔': '오피스텔', '단독다가구': '단독·다가구' };
+let selectedArea = 'small';
+
+function priceDetails(cell, container) {
+  const area = element('select');
+  area.setAttribute('aria-label', '시세 면적');
+  areaChoices.forEach(([value, name]) => area.add(new Option(name, value)));
+  area.value = selectedArea;
+  const table = element('table');
+  table.className = 'price-table';
+  function renderTable() {
+    const headings = table.createTHead().insertRow();
+    ['주택 유형', '매매', '전세', '보증금 / 월세'].forEach(name => headings.append(element('th', name)));
+    const body = table.createTBody();
+    const selected = $('housing-type').value;
+    const kinds = selected === 'all' ? Object.keys(housingNames) : [selected];
+    const money = value => value.toLocaleString('ko-KR');
+    for (const kind of kinds) {
+      const row = body.insertRow();
+      const heading = element('th', housingNames[kind]); heading.scope = 'row';
+      row.append(heading);
+      for (const deal of ['매매', '전세', '월세']) {
+        const stat = (cell.priceTable || []).find(item => item.band === selectedArea && item.kind === kind && item.deal === deal);
+        const td = row.insertCell();
+        if (stat?.price == null) { td.textContent = '데이터 없음'; continue; }
+        const value = deal === '월세'
+          ? `${money(stat.price)} / ${money(stat.rent)}` : money(stat.price);
+        td.append(element('strong', value), element('small', `${stat.count}건`));
+      }
+    }
+  }
+  area.onchange = () => { selectedArea = area.value; table.replaceChildren(); renderTable(); };
+  renderTable();
+  container.append(element('p', `${cell.anchor.dong} 연결 법정동 과거 실거래 평균 · 만원`), area,
+    element('p', '방 크기는 참고용이에요. 주택 유형과 거래에 따라 면적 기준이 달라요.'), table,
+    element('p', '가격은 연결된 법정동 전체 거래의 평균입니다. 월세 보증금과 월세는 각각의 평균입니다.'));
+  const period = cell.tradePeriod?.length === 2 ? ` (${cell.tradePeriod.join('~')})` : '';
+  const source = element('p', `최근 1년간 실거래 내역 기준${period}`);
+  source.className = 'note';
+  container.append(source);
+  if ($('budget-enabled').checked) {
+    const amount = cell.affordable == null ? '데이터 없음' : `${cell.affordable.toLocaleString('ko-KR')}건`;
+    container.append(element('p', `예산에 맞았던 60㎡ 이하 월세 거래 · ${amount}`));
+  }
+}
+
+function setBusy(value) {
+  document.querySelectorAll('#controls input, #controls select, #controls button, #destinations button').forEach((input) => { input.disabled = value; });
+  $('recommend').textContent = value ? '추천 계산 중…' : '주거지역 추천';
+}
+async function recommend(evaluate = true) {
+  if (busy) return;
+  if (evaluate && !destinations.length) { status('주요 목적지를 한 곳 이상 추가해 주세요.'); return; }
+  if (!$('deposit').checkValidity() || !$('rent').checkValidity()) { status('예산에는 0 이상의 금액을 입력해 주세요.'); return; }
+  if (!validRouteLimits()) { status('최대 이동시간과 도보시간 제한을 올바르게 입력해 주세요.'); return; }
+  if (!$('route-candidate-limit').checkValidity()) { status('경로 비교 후보 수를 올바르게 입력해 주세요.'); return; }
+  busy = true; setBusy(true); clearLayers();
+  try {
+    status('서버에서 추천과 시세를 계산하고 있습니다. 후보와 목적지가 많으면 시간이 걸릴 수 있습니다.');
+    const response = await fetch('/api/recommend', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ evaluate, region, destinations, mode: $('travel-mode').value,
+        housingType: $('housing-type').value,
+        limit: Number($('route-candidate-limit').value),
+        deposit: Number($('deposit').value), rent: Number($('rent').value), budget: $('budget-enabled').checked,
+        maxMinutes: Number($('max-travel-minutes').value), maxTransfers: Number($('max-transfers').value),
+        maxWalkMinutes: Number($('max-walk-minutes').value),
+        categories: [...document.querySelectorAll('input[name="facility"]:checked')].map(input => input.value) })
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.message || '추천 서버 오류');
+    displayedCells = result.cells;
+    if (displayedCells.length) renderCells(displayedCells);
+    status(result.message);
+  } catch (error) { status(error.message); }
+  finally { busy = false; setBusy(false); }
+}
+function renderCells(cells) {
+  const bounds = map ? new kakao.maps.LatLngBounds() : null;
+  const cards = [];
+  cells.forEach((cell, index) => {
+    const group = [];
+    if (map) {
+      let paths;
+      if (cell.geometry) {
+        paths = geometryPaths(cell.geometry);
+      } else {
+        const ring = [[0,0],[1,0],[1,1],[0,1]].map(([dx,dy]) =>
+          position(unproject((cell.x+dx)*CELL_SIZE,(cell.y+dy)*CELL_SIZE)));
+        paths = [[ring]];
+      }
+      paths.forEach(path => {
+        const polygon = new kakao.maps.Polygon({map, path, strokeWeight:1,strokeColor:'#7ba999',
+          strokeOpacity:.4,fillColor:'#8ac8af',fillOpacity:.16});
+        group.push(polygon); polygons.push(polygon);
+        path.forEach(ring => ring.forEach(point => bounds.extend(point)));
+      });
+    }
+    polygonGroups.push(group);
+    const label = element('button', cell.rank ? String(cell.rank) : '·');
+    label.className = 'map-label'; label.type = 'button';
+    label.setAttribute('aria-label', `${cell.anchor.dong} 시세 보기`);
+    if (map) labels.push(new kakao.maps.CustomOverlay({ map, position: position(cell.center), content: label }));
+    const card = element('article');
+    const select = element('button', `${cell.rank ? `${cell.rank}위 · ` : ''}${cell.anchor.dong}${cell.rank ? ` (${cell.score.toFixed(0)}점)` : ''}`);
+    select.className = 'result-select';
+    select.type = 'button';
+    card.append(select);
+    if (cell.rank) card.append(element('p', destinations.map((d, i) =>
+      `${d.name} · ${modeName(cell.routes[i].mode || cell.mode)} ${minutes(cell.routes[i].seconds)}`).join(' / ')));
+    const details = element('div');
+    details.className = 'candidate-details';
+    details.hidden = true;
+    const tabs = element('div');
+    tabs.className = 'detail-tabs';
+    const panel = element('div');
+    const routeActions = element('div');
+    const tabButtons = new Map();
+    function openTab(name) {
+      panel.replaceChildren();
+      for (const [key, button] of tabButtons) button.setAttribute('aria-pressed', String(key === name));
+      if (name === '시세') priceDetails(cell, panel);
+      if (name === '주변 시설') {
+        if (!cell.facilities.length) panel.append(element('p', '선택한 주변 시설이 없습니다.'));
+        for (const facility of cell.facilities) panel.append(element('p', facility.place
+          ? `${facility.name} · ${km(facility.place.meters)} · ${facility.place.name}`
+          : `${facility.name} · 반경 1.5km 내 검색 결과 없음`));
+      }
+      if (name === '경로') panel.append(routeActions);
+    }
+    for (const name of ['시세', '주변 시설', '경로']) {
+      const button = element('button', name);
+      button.type = 'button';
+      button.onclick = () => openTab(name);
+      tabs.append(button); tabButtons.set(name, button);
+    }
+    const buildingLabel = element('label');
+    const buildingToggle = element('input');
+    buildingToggle.type = 'checkbox';
+    buildingToggle.disabled = !map;
+    buildingLabel.append(buildingToggle, ' 주거 건물 도형 표시');
+    const buildingMessage = element('p'); buildingMessage.className = 'note';
+    buildingToggle.onchange = () => toggleBuildings(cell, buildingToggle, buildingMessage);
+    details.append(buildingLabel, buildingMessage, tabs, panel); card.append(details);
+    const choose = (tab = '시세') => {
+      if (busy) return;
+      cards.forEach((node, i) => {
+        node.classList.toggle('selected', i === index);
+        node.querySelector('.candidate-details').hidden = i !== index;
+        node.querySelector('.result-select').setAttribute('aria-expanded', String(i === index));
+      });
+      clearBuildingLayers();
+      buildingMessage.textContent = '';
+      openTab(tab);
+      selectedCellIndex = index;
+      updateRegionStyles();
+      markers.forEach(marker => marker.setMap(null));
+      markers = map ? cell.facilities.filter(facility => facility.place).map(facility =>
+        new kakao.maps.Marker({ map, position: position(facility.place), title: facility.place.name })) : [];
+      clearRoute();
+      if (map) map.panTo(position(cell.center));
+      card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    };
+    if (!destinations.length) routeActions.append(element('p', '경로를 보려면 목적지를 추가하세요.'));
+    destinations.forEach((destination, destinationIndex) => {
+      const button = element('button', `${destination.name} 경로 보기`);
+      button.type = 'button';
+      button.onclick = async () => {
+        if (busy) return;
+        choose('경로');
+        busy = true;
+        setBusy(true);
+        try {
+          status(`${destination.name} 경로를 조회하고 있습니다.`);
+          if (!validRouteLimits()) { status('이동조건을 올바르게 입력해 주세요.'); return; }
+          const route = cell.routes[destinationIndex] || await HousingRoutes.getRoute(cell.center, destination, cell.mode, null, routeLimits());
+          if (!route) {
+            displayedCells = displayedCells.filter((item) => item.key !== cell.key);
+            clearLayers();
+            renderCells(displayedCells);
+            status('이동조건을 만족하지 않는 구역을 지도와 목록에서 제외했습니다.');
+            return;
+          }
+          cell.routes[destinationIndex] = route;
+          showRoute(cell, destinationIndex);
+        } catch (error) { status(error.message); }
+        finally { busy = false; setBusy(false); }
+      };
+      routeActions.append(button);
+    });
+    select.setAttribute('aria-expanded', 'false');
+    select.onclick = () => choose(); label.onclick = () => choose();
+    group.forEach(polygon => kakao.maps.event.addListener(polygon, 'click', () => choose()));
+    cards.push(card); $('results').append(card);
+  });
+  updateRegionStyles();
+  if (map && cells.length) {
+    destinations.forEach((point) => bounds.extend(position(point)));
+    map.setBounds(bounds);
+  }
+}
+async function startMap() {
+  try {
+    const response = await fetch("/config");
+    if (!response.ok) throw new Error("지도 설정 조회 실패");
+    KAKAO_JAVASCRIPT_KEY = (await response.json()).kakaoJavascriptKey;
+  } catch { status("서버 설정을 불러오지 못했습니다. 잠시 후 새로고침해 주세요."); return; }
+  if (location.protocol === 'file:') {
+    status('파일 직접 열기로는 검색을 사용할 수 없습니다. VS Code의 Live Server로 실행하고, 접속 주소를 JavaScript SDK 도메인에 등록해 주세요.');
+    return;
+  }
+  const key = KAKAO_JAVASCRIPT_KEY;
+  if (!/^[a-zA-Z0-9_-]+$/.test(key)) { status('JavaScript 키 설정을 확인해 주세요.'); return; }
+  status('카카오 지도를 연결하고 있습니다.');
+  const script = document.createElement('script');
+  script.src = `https://dapi.kakao.com/v2/maps/sdk.js?appkey=${encodeURIComponent(key)}&libraries=services&autoload=false`;
+  let completed = false;
+  const timer = setTimeout(() => {
+    if (completed) return;
+    completed = true;
+    status(`지도 연결 시간이 초과되었습니다. JavaScript SDK 도메인에 ${location.origin}이 등록되어 있는지 확인하고 새로고침해 주세요.`);
+  }, 15000);
+  script.onerror = () => {
+    clearTimeout(timer); completed = true;
+    status(`지도 SDK를 불러오지 못했습니다. JavaScript 키와 SDK 도메인 ${location.origin} 등록을 확인하고 새로고침해 주세요.`);
+  };
+  script.onload = () => {
+    if (!window.kakao?.maps?.load) { script.onerror(); return; }
+    kakao.maps.load(() => {
+      if (completed) return;
+      clearTimeout(timer); completed = true;
+      map = new kakao.maps.Map($('map'), { center: position(region), level: 8 });
+      kakao.maps.event.addListener(map, 'zoom_changed', updateRegionStyles);
+      places = new kakao.maps.services.Places();
+      geocoder = new kakao.maps.services.Geocoder();
+      $('controls').disabled = false;
+      status('지도 연결이 완료되었습니다. 주요 목적지를 추가해 주세요.');
+      new ResizeObserver(() => map.relayout()).observe($('map'));
+    });
+  };
+  document.head.append(script);
+}
+
+$('destination-form').addEventListener('submit', searchDestination);
+$('recommend').addEventListener('click', () => recommend());
+$('show-all').addEventListener('click', () => recommend(false));
+['housing-type', 'deposit', 'rent', 'budget-enabled', 'max-travel-minutes', 'max-transfers', 'max-walk-minutes', 'route-candidate-limit'].forEach((id) => $(id).addEventListener('change', () => invalidate('조건이 변경되었습니다. 추천을 다시 실행해 주세요.')));
+$('travel-mode').addEventListener('change', () => {
+  $('max-travel-minutes').value = $('travel-mode').value === 'walk' ? '45' : '60';
+  $('bus-limits').hidden = $('travel-mode').value !== 'bus';
+  invalidate('이동수단이 변경되었습니다. 추천을 다시 실행해 주세요.');
+});
+document.querySelectorAll('input[name="facility"]').forEach((input) => input.addEventListener('change', () => invalidate('시설 조건이 변경되었습니다. 추천을 다시 실행해 주세요.')));
+
+startMap();
