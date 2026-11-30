@@ -116,12 +116,22 @@ class DeploymentTests(unittest.TestCase):
             {'key':str(i), 'meanDistance':i, 'center':{'lat':35.8,'lng':127.1+offset}}
             for i, offset in enumerate((0,.001,.002,.02,.04))
         ]
-        selected = engine.select_spread_candidates(candidates, 3)
+        selected = engine.select_initial_spread_candidates(candidates, 3)
         self.assertEqual([item['key'] for item in selected], ['0','3','4'])
-        filled = engine.select_spread_candidates(candidates, 5)
+        filled = engine.select_initial_spread_candidates(candidates, 5)
         self.assertEqual(len({item['key'] for item in filled}), 5)
-        self.assertEqual(engine.select_spread_candidates([], 12), [])
-        self.assertEqual(engine.select_spread_candidates(candidates, 0), [])
+        self.assertEqual(engine.select_initial_spread_candidates([], 12), [])
+        self.assertEqual(engine.select_initial_spread_candidates(candidates, 0), [])
+
+    def test_nearby_higher_score_survives_after_dispersed_seed_evaluation(self):
+        candidates = [dict(key=str(i), meanDistance=i, score=i,
+            center=dict(lat=35.82+i*.001, lng=127.1)) for i in (0,1,20,21)]
+        pool = engine.neighborhood_evaluation_pool(candidates, 2)
+        self.assertEqual({c['key'] for c in pool}, {'0','1','20','21'})
+        selected = engine.select_spread_candidates(pool, 2)
+        self.assertEqual([c['key'] for c in selected], ['21','1'])
+        self.assertEqual(len(pool), 4)
+        self.assertEqual(engine.neighborhood_evaluation_pool(candidates, 0), [])
 
     def test_bus_mode_compares_walking_per_destination(self):
         start = {'lat':35.8,'lng':127.1}

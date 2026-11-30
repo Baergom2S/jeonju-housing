@@ -196,7 +196,7 @@ def options(payload):
         limits={'maxSeconds':number(payload.get('maxMinutes',60),1,240)*60,'maxTransfers':number(payload.get('maxTransfers',1),0,2),'maxWalkSeconds':number(payload.get('maxWalkMinutes',15),0,120)*60})
 
 
-def select_spread_candidates(candidates, limit):
+def select_initial_spread_candidates(candidates, limit):
     """가까운 후보부터 고르며 후보 간 목표 간격을 1km, 500m, 0m로 완화한다."""
     ordered = sorted(candidates, key=lambda item: (item['meanDistance'], str(item['key'])))
     selected = []
@@ -212,6 +212,40 @@ def select_spread_candidates(candidates, limit):
             selected.append(candidate)
             selected_keys.add(candidate['key'])
     return selected
+
+
+
+def neighborhood_evaluation_pool(cells, limit):
+    seeds = select_initial_spread_candidates(cells, limit)
+    pool = list(seeds)
+    used = {cell['key'] for cell in seeds}
+    # Add one nearest unselected neighbor per dispersed seed.
+    for seed in seeds:
+        nearby = [cell for cell in cells if cell['key'] not in used
+                  and distance(seed['center'], cell['center']) <= 1000]
+        if nearby:
+            neighbor = min(nearby, key=lambda cell: (distance(seed['center'], cell['center']), str(cell['key'])))
+            pool.append(neighbor)
+            used.add(neighbor['key'])
+    return pool
+
+def select_spread_candidates(candidates, limit):
+    """평가 완료 후보를 종합점수순으로 선택하며 간격을 1km, 500m, 0m로 완화한다."""
+    ordered = sorted(candidates, key=lambda item: (-item['score'], item['meanDistance'], str(item['key'])))
+    selected = []
+    selected_keys = set()
+    for spacing in (1000, 500, 0):
+        for candidate in ordered:
+            if len(selected) >= limit:
+                return selected
+            if candidate['key'] in selected_keys:
+                continue
+            if any(distance(candidate['center'], chosen['center']) < spacing for chosen in selected):
+                continue
+            selected.append(candidate)
+            selected_keys.add(candidate['key'])
+    return selected
+
 
 
 def recommend(payload, gis, api):
@@ -241,7 +275,7 @@ def recommend(payload, gis, api):
     cells.sort(key=lambda c:c['meanDistance'])
     if not o['evaluate']: return {'cells':cells,'excluded':excluded,'message':f'GIS 건물 기반 {len(cells)}개 주거구역 표시 · 가격은 법정동 단위 참고가격입니다.'}
     reachable=[]; error=''
-    for cell in select_spread_candidates(cells, o['limit']):
+    for cell in neighborhood_evaluation_pool(cells, o['limit']):
         try:
             for d in o['destinations']:
                 r=route(cell['center'],d,o['mode'],o['limits'],api)
@@ -259,6 +293,7 @@ def recommend(payload, gis, api):
             reachable.append(cell)
         except Exception:
             error='경로 또는 시설 API 조회에 실패해 확인된 결과만 표시합니다. 잠시 후 다시 시도해 주세요.';break
+    reachable = select_spread_candidates(reachable, o['limit'])
     reachable.sort(key=lambda c:-c['score'])
     for i,c in enumerate(reachable): c['rank']=i+1
     return {'cells':reachable,'excluded':excluded,'message':error or f'이동조건을 통과한 {len(reachable)}곳 표시 · 소규모·비주거 우세 구역 {excluded}곳 제외'}
