@@ -207,7 +207,7 @@ async function loadPresentationDestinations() {
     if (destinations.length || destinationRequest !== revision) return;
     const names = ['전주대학교', '전북대학교'];
     groups.forEach((items, index) => {
-      const item = items.find(item => item.place_name === names[index]);
+      const item = items.find(item => item.place_name === names[index] || item.place_name === names[index] + ' 전주캠퍼스');
       if (!item) return;
       const point = {id:item.id, name:item.place_name, address:item.road_address_name || item.address_name, lat:Number(item.y), lng:Number(item.x)};
       if (Number.isFinite(point.lat) && Number.isFinite(point.lng)) destinations.push(point);
