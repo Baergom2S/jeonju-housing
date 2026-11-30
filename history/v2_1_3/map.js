@@ -213,6 +213,7 @@ async function loadPresentationDestinations() {
       if (Number.isFinite(point.lat) && Number.isFinite(point.lng)) destinations.push(point);
     });
     refreshDestinationMarkers();
+    if (destinations.length === 2 && !busy) await recommend();
   } catch (error) {
     status('기본 목적지를 불러오지 못했습니다. 전주대학교·전북대학교를 검색해 추가해 주세요.', true);
   }
