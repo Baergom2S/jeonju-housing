@@ -196,6 +196,26 @@ function showRoute(cell, destinationIndex) {
   status(`${destination.name}까지 ${modeName(routeMode)} 경로를 표시했습니다. 예상 소요시간 ${minutes(route.seconds)}입니다.`);
 }
 function invalidate(message) { clearLayers(); status(message); }
+
+// Presentation defaults: resolve the exact campus names with the existing search API.
+async function loadPresentationDestinations() {
+  const revision = destinationRequest;
+  try {
+    const groups = await Promise.all(['전주대학교', '전북대학교'].map(name => keywordSearch(name)));
+    if (destinations.length || destinationRequest !== revision) return;
+    const names = ['전주대학교', '전북대학교'];
+    groups.forEach((items, index) => {
+      const item = items.find(item => item.place_name === names[index]);
+      if (!item) return;
+      const point = {id:item.id, name:item.place_name, address:item.road_address_name || item.address_name, lat:Number(item.y), lng:Number(item.x)};
+      if (Number.isFinite(point.lat) && Number.isFinite(point.lng)) destinations.push(point);
+    });
+    refreshDestinationMarkers();
+  } catch (error) {
+    status('기본 목적지를 불러오지 못했습니다. 전주대학교·전북대학교를 검색해 추가해 주세요.', true);
+  }
+}
+
 function refreshDestinationMarkers() {
   destinationMarkers.forEach((marker) => marker.setMap(null));
   destinationMarkers = destinations.map((point) => new kakao.maps.Marker({ map, position: position(point), title: point.name }));
@@ -544,6 +564,7 @@ async function startMap() {
       places = new kakao.maps.services.Places();
       geocoder = new kakao.maps.services.Geocoder();
       $('controls').disabled = false;
+      loadPresentationDestinations();
       status('지도 연결이 완료되었습니다. 주요 목적지를 추가해 주세요.');
       new ResizeObserver(() => map.relayout()).observe($('map'));
     });
