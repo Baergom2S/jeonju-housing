@@ -30,12 +30,12 @@ class PresentationTests(unittest.TestCase):
             html = response.get_data(as_text=True)
         parser = Links()
         parser.feed(html)
-        self.assertEqual(len(parser.links), 13)
+        self.assertEqual(len(parser.links), 14)
         self.assertIn('/versions/3.2.5/', parser.links)
         self.assertIn('/gwangju/', parser.links)
         self.assertFalse(parser.styles)
         self.assertIn('<ul>', html)
-        self.assertEqual(html.count('<li>'), 16)
+        self.assertEqual(html.count('<li>'), 17)
         for path in parser.links:
             with self.client.get(path) as response:
                 self.assertEqual(response.status_code, 200, path)
