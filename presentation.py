@@ -21,8 +21,9 @@ class LandingPage:
 def mount_presentations(current_app, gwangju_app):
     current_app.after_request(scope_page_requests)
     current_wsgi = current_app.wsgi_app
-    mounts = {'/versions/3.2.5': current_wsgi, '/current': current_wsgi,
+    mounts = {'/versions/3.2.5': import_module('history.v3_2_5.route_server').app.wsgi_app, '/versions/3.3.5': current_wsgi, '/current': current_wsgi,
               '/gwangju': gwangju_app.wsgi_app}
+    import_module('history.v3_2_5.route_server').app.after_request(scope_page_requests)
     for snapshot in manifest()['snapshots']:
         historical = import_module(snapshot['package'] + '.route_server').app
         historical.after_request(scope_page_requests)

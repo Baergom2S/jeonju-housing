@@ -122,7 +122,7 @@ def script(): return send_file(ROOT / request.path.lstrip('/'), mimetype='text/j
 
 
 @app.get('/health')
-def health(): return jsonify(status='ok',version='3.2.5')
+def health(): return jsonify(status='ok',version='3.3.5')
 
 
 @app.get('/api/neighborhoods')

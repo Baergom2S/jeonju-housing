@@ -121,6 +121,18 @@
     "history/v2_1_4/data/location-codes.json": "579ef6a3da0e124c1a7dc754eef7778b430f77f71a8f399a6cf93719fa62eb8a",
     "history/v2_1_4/data/residential-footprints.json": "8c72e1addbb8f415b5962d79ee0884c9eb56c1d220342a08d872c6c67f9a8f8d",
     "history/v2_1_4/data/residential-outlines.json": "4eb8404ba9e99b886991afb204d1a40a2297ea2849d47eb69a70b2f67d47bc07",
-    "history/v2_1_4/data/residential-regions.json": "bacf701ec30efc53eefd9d713554d9290332b7e46c182e1271a91fab62ecd693"
+    "history/v2_1_4/data/residential-regions.json": "bacf701ec30efc53eefd9d713554d9290332b7e46c182e1271a91fab62ecd693",
+    "history/v3_2_5/data/gis-building-cells.json": "daf94ea5db19550123a80af2994c4618ada7fdb7295a0802d81b69a4bfdb8c2c",
+    "history/v3_2_5/data/housing-candidates.json": "3d1be1716ec9680f7a1b24214a45abcae2778ef73406feecdd8889fb3b6789a9",
+    "history/v3_2_5/data/location-codes.json": "579ef6a3da0e124c1a7dc754eef7778b430f77f71a8f399a6cf93719fa62eb8a",
+    "history/v3_2_5/data/residential-footprints.json": "8c72e1addbb8f415b5962d79ee0884c9eb56c1d220342a08d872c6c67f9a8f8d",
+    "history/v3_2_5/data/residential-outlines.json": "4eb8404ba9e99b886991afb204d1a40a2297ea2849d47eb69a70b2f67d47bc07",
+    "history/v3_2_5/data/residential-regions.json": "bacf701ec30efc53eefd9d713554d9290332b7e46c182e1271a91fab62ecd693",
+    "history/v3_2_5/data/transaction-buildings.json": "4a4578ebff8a80c9c1c4830c79d20e32bb99a2514156d3d9a7a249a4e53084a1",
+    "history/v3_2_5/data/transaction-regions.json": "6bc5736eaf97cca1aee274f0e32dd8db8000abe900e82b68202341e0eea409b6"
+  },
+  "finalVersions": {
+    "3.2.5": "preserved before neighborhood refinement",
+    "3.3.5": "neighborhood refinement"
   }
 }

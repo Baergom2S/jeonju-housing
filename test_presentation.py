@@ -30,12 +30,12 @@ class PresentationTests(unittest.TestCase):
             html = response.get_data(as_text=True)
         parser = Links()
         parser.feed(html)
-        self.assertEqual(len(parser.links), 12)
+        self.assertEqual(len(parser.links), 13)
         self.assertIn('/versions/3.2.5/', parser.links)
         self.assertIn('/gwangju/', parser.links)
         self.assertFalse(parser.styles)
         self.assertIn('<ul>', html)
-        self.assertEqual(html.count('<li>'), 15)
+        self.assertEqual(html.count('<li>'), 16)
         for path in parser.links:
             with self.client.get(path) as response:
                 self.assertEqual(response.status_code, 200, path)
@@ -70,7 +70,7 @@ class PresentationTests(unittest.TestCase):
         self.assertIn('const prefix="/versions/3.2.5"', html)
         self.assertNotIn('<header>', html)
         self.assertEqual(self.client.get('/versions/3.2.5/health').json['version'], '3.2.5')
-        self.assertEqual(self.client.get('/health').json['version'], '3.2.5')
+        self.assertEqual(self.client.get('/health').json['version'], '3.3.5')
         self.assertEqual(self.client.get('/gwangju/health').status_code, 200)
         for path in ('/history/manifest.json', '/history/v0_0_0/route_server.py',
                      '/history/v0_0_0/data/housing-candidates.json'):

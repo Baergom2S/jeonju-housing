@@ -76,7 +76,7 @@ class TransactionRegionTests(unittest.TestCase):
         self.assertNotIn('거래 건물 기준 로컬', html)
         self.assertIn('예산에 맞는 건물만 보기', html)
         self.assertIn('데이터 출처', html)
-        self.assertEqual(self.client.get('/health').json['version'], '3.2.5')
+        self.assertEqual(self.client.get('/health').json['version'], '3.3.5')
         for path in ('/data/transaction-buildings.json', '/data/transaction-regions.json',
                      '/transaction_regions.py', '/multifamily/', '/multifamily/data.json'):
             self.assertEqual(self.client.get(path).status_code, 404)
