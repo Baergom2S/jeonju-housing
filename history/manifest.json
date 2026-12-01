@@ -122,8 +122,5 @@
     "history/v2_1_4/data/residential-footprints.json": "8c72e1addbb8f415b5962d79ee0884c9eb56c1d220342a08d872c6c67f9a8f8d",
     "history/v2_1_4/data/residential-outlines.json": "4eb8404ba9e99b886991afb204d1a40a2297ea2849d47eb69a70b2f67d47bc07",
     "history/v2_1_4/data/residential-regions.json": "bacf701ec30efc53eefd9d713554d9290332b7e46c182e1271a91fab62ecd693"
-  },
-  "presentationOverrides": {
-    "recommendation": "Dispersed seeds plus at most one neighbor within 1000m each; evaluate up to 2N then score-first spacing, from 1.0.1 onward. Original commits remain unchanged."
   }
 }
