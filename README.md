@@ -1,8 +1,8 @@
 # 맞춤형 주거지역 추천 프로젝트
 
-현재 버전은 **3.3.5**이다. 상세 변경 내용은 [3.2.5 변경 내역](README-3.2.5.md)과 [변경 기록](CHANGELOG.md)에 정리했다.
+현재 버전은 **3.3.5**이다. 상세 변경 내용은 [3.3.5 변경 내역](README-3.3.5.md)과 [변경 기록](CHANGELOG.md)에 정리했다.
 
-[발표용 첫 화면](https://jeonju-housing.onrender.com/)에서 주요 버전과 광주 사례로 이동한다. 현재 앱은 [3.2.5](https://jeonju-housing.onrender.com/versions/3.2.5/)에서 사용할 수 있다. 경로와 원본 기록은 [발표용 버전 연결](README-PRESENTATION.md)에 정리했다.
+[발표용 첫 화면](https://jeonju-housing.onrender.com/)에서 주요 버전과 광주 사례로 이동한다. 현재 앱은 [3.3.5](https://jeonju-housing.onrender.com/versions/3.3.5/)에서 사용할 수 있다. 경로와 원본 기록은 [발표용 버전 연결](README-PRESENTATION.md)에 정리했다.
 
 광주광역시도 검색할 수 있으며, 지역별 데이터와 설정을 준비하면 다른 지역에도 적용할 수 있다.
 
